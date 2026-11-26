@@ -1,0 +1,540 @@
+import asyncio
+from collections import OrderedDict
+from contextlib import AsyncExitStack
+import os
+import sys
+import threading
+import time
+from typing import Any
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from database import ensure_indexes
+import server as mcp_tools_module
+
+load_dotenv()
+
+api_key = os.getenv("GEMINI_API_KEY")
+
+if not api_key:
+    raise ValueError("GEMINI_API_KEY is missing from .env")
+
+gemini = genai.Client(api_key=api_key)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SERVER_SCRIPT = os.path.join(BASE_DIR, "server.py")
+
+MUTATING_TOOLS = frozenset({
+    "add_expense",
+    "delete_expense",
+    "update_expense",
+    "set_monthly_budget",
+})
+
+
+class TTLCache:
+    """Thread-safe in-memory TTL cache with namespace-based invalidation."""
+
+    def __init__(self, ttl_seconds: float = 120.0, max_size: int = 256):
+        self._ttl_seconds = ttl_seconds
+        self._max_size = max_size
+        self._lock = threading.Lock()
+        self._store: OrderedDict[tuple[Any, ...], tuple[float, Any]] = OrderedDict()
+
+    def get(self, key: tuple[Any, ...]) -> tuple[bool, Any]:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._store.get(key)
+            if entry is None:
+                return False, None
+            expires_at, value = entry
+            if now >= expires_at:
+                del self._store[key]
+                return False, None
+            self._store.move_to_end(key)
+            return True, value
+
+    def set(self, key: tuple[Any, ...], value: Any) -> None:
+        expires_at = time.monotonic() + self._ttl_seconds
+        with self._lock:
+            self._store[key] = (expires_at, value)
+            self._store.move_to_end(key)
+            while len(self._store) > self._max_size:
+                self._store.popitem(last=False)
+
+    def invalidate_namespaces(self, *namespaces: str) -> None:
+        ns_set = set(namespaces)
+        with self._lock:
+            keys_to_delete = [k for k in self._store if k and k[0] in ns_set]
+            for k in keys_to_delete:
+                del self._store[k]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._store.clear()
+
+
+_cache = TTLCache(ttl_seconds=120.0, max_size=256)
+
+
+def clear_response_cache() -> None:
+    """Clear all cached API responses."""
+    _cache.clear()
+
+
+def _invalidate_for_tool(tool_name: str) -> None:
+    if tool_name in {"add_expense", "delete_expense", "update_expense"}:
+        _cache.invalidate_namespaces("expenses", "spending", "budget_status", "ask")
+    elif tool_name == "set_monthly_budget":
+        _cache.invalidate_namespaces("budgets", "budget_status", "ask")
+
+
+# Persistent MCP worker state (runs stdio_client in a single dedicated task so
+# Anyio cancel scopes are always entered and exited from the same task).
+_mcp_queue: asyncio.Queue | None = None
+_mcp_worker_task: asyncio.Task | None = None
+_mcp_ready_event: asyncio.Event | None = None
+_mcp_tool_config: types.GenerateContentConfig | None = None
+_mcp_startup_lock: asyncio.Lock | None = None
+_mcp_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _build_tool_config(mcp_tools) -> types.GenerateContentConfig:
+    declarations = [
+        types.FunctionDeclaration(
+            name=tool.name,
+            description=tool.description or "",
+            parameters_json_schema=tool.inputSchema,
+        )
+        for tool in mcp_tools.tools
+    ]
+    return types.GenerateContentConfig(
+        tools=[types.Tool(function_declarations=declarations)],
+        temperature=0,
+    )
+
+
+async def _mcp_worker(
+    queue: asyncio.Queue,
+    ready_event: asyncio.Event,
+) -> None:
+    global _mcp_tool_config
+
+    server_params = StdioServerParameters(
+        command=sys.executable,
+        args=[SERVER_SCRIPT],
+        cwd=BASE_DIR,
+    )
+
+    stack = AsyncExitStack()
+    try:
+        read, write = await stack.enter_async_context(stdio_client(server_params))
+        session = await stack.enter_async_context(ClientSession(read, write))
+        await session.initialize()
+        mcp_tools = await session.list_tools()
+        _mcp_tool_config = _build_tool_config(mcp_tools)
+        ready_event.set()
+
+        while True:
+            item = await queue.get()
+            if item is None:
+                return
+
+            tool_name, arguments, future = item
+            if future.cancelled():
+                continue
+
+            try:
+                result = await session.call_tool(tool_name, arguments=arguments)
+                if not future.done():
+                    future.set_result(result)
+            except BaseException as exc:
+                if not future.done():
+                    future.set_exception(exc)
+                return
+    except asyncio.CancelledError:
+        raise
+    except BaseException as exc:
+        ready_event.set()
+        while not queue.empty():
+            pending = queue.get_nowait()
+            if pending is None:
+                return
+            _, _, future = pending
+            if not future.done():
+                future.set_exception(exc)
+    finally:
+        await stack.aclose()
+
+
+async def _ensure_mcp_worker() -> tuple[asyncio.Queue, types.GenerateContentConfig]:
+    global _mcp_queue, _mcp_worker_task, _mcp_ready_event, _mcp_startup_lock, _mcp_loop
+
+    loop = asyncio.get_running_loop()
+    if _mcp_loop is not loop:
+        _mcp_queue = None
+        _mcp_worker_task = None
+        _mcp_ready_event = None
+        _mcp_startup_lock = None
+        _mcp_loop = loop
+
+    if _mcp_startup_lock is None:
+        _mcp_startup_lock = asyncio.Lock()
+
+    async with _mcp_startup_lock:
+        if _mcp_worker_task is None or _mcp_worker_task.done():
+            _mcp_queue = asyncio.Queue()
+            _mcp_ready_event = asyncio.Event()
+            _mcp_worker_task = asyncio.create_task(
+                _mcp_worker(_mcp_queue, _mcp_ready_event)
+            )
+            await _mcp_ready_event.wait()
+
+    if _mcp_tool_config is None:
+        raise RuntimeError("Failed to initialize MCP tool configuration.")
+
+    return _mcp_queue, _mcp_tool_config
+
+
+async def warm_up_mcp() -> None:
+    """Start the persistent MCP session and cache tool declarations at startup."""
+    await _ensure_mcp_worker()
+
+
+async def close_mcp() -> None:
+    """Gracefully shut down the persistent MCP session."""
+    global _mcp_queue, _mcp_worker_task, _mcp_ready_event, _mcp_tool_config
+
+    if _mcp_worker_task is not None and not _mcp_worker_task.done():
+        if _mcp_queue is not None:
+            await _mcp_queue.put(None)
+        try:
+            await asyncio.wait_for(_mcp_worker_task, timeout=5.0)
+        except asyncio.TimeoutError:
+            _mcp_worker_task.cancel()
+            try:
+                await _mcp_worker_task
+            except asyncio.CancelledError:
+                pass
+
+    _mcp_queue = None
+    _mcp_worker_task = None
+    _mcp_ready_event = None
+    _mcp_tool_config = None
+
+
+async def _call_persistent_mcp_tool(tool_name: str, arguments: dict):
+    loop = asyncio.get_running_loop()
+    last_exc: Exception | None = None
+
+    for attempt in range(2):
+        queue, _ = await _ensure_mcp_worker()
+        future = loop.create_future()
+        await queue.put((tool_name, arguments, future))
+        try:
+            return await future
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 1:
+                raise
+            # Worker may have exited due to broken pipe; ensure fresh worker on retry
+            await asyncio.sleep(0.05)
+
+    raise last_exc or RuntimeError("MCP tool call failed.")
+
+
+GEMINI_MODELS = (
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+)
+_TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+
+async def _generate_with_fallback(
+    contents: list[Any],
+    config: types.GenerateContentConfig,
+    preferred_model: str | None = None,
+):
+    """Call Gemini with automatic fallback across fast models on transient errors."""
+    models_to_try = list(GEMINI_MODELS)
+    if preferred_model and preferred_model in models_to_try:
+        models_to_try.remove(preferred_model)
+        models_to_try.insert(0, preferred_model)
+
+    last_exc: Exception | None = None
+    for model_name in models_to_try:
+        try:
+            response = await gemini.aio.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+            return response, model_name
+        except genai_errors.APIError as exc:
+            last_exc = exc
+            if getattr(exc, "code", None) in _TRANSIENT_STATUS_CODES:
+                continue
+            raise
+
+    raise last_exc or RuntimeError("All Gemini models are currently unavailable.")
+
+
+async def ask_expense_assistant(question: str):
+    cache_key = ("ask", question.strip())
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    _, tool_config = await _ensure_mcp_worker()
+
+    contents = [
+        "You are an intelligent AI financial assistant. "
+        "Analyze expense data returned by MCP tools and provide "
+        "clear spending insights. Never invent financial data. "
+        "Use only retrieved data.",
+        question,
+    ]
+
+    mutated = False
+    active_model: str | None = None
+
+    for _ in range(5):
+        response, active_model = await _generate_with_fallback(
+            contents=contents,
+            config=tool_config,
+            preferred_model=active_model,
+        )
+
+        if not response.candidates:
+            return "Gemini returned no response."
+
+        model_content = response.candidates[0].content
+        contents.append(model_content)
+
+        function_calls = [
+            part.function_call
+            for part in (model_content.parts or [])
+            if part.function_call
+        ]
+
+        if not function_calls:
+            answer = response.text or "No text response."
+            if not mutated:
+                _cache.set(cache_key, answer)
+            return answer
+
+        for call in function_calls:
+            result = await _call_persistent_mcp_tool(
+                call.name,
+                arguments=dict(call.args or {}),
+            )
+
+            if call.name in MUTATING_TOOLS:
+                mutated = True
+                _invalidate_for_tool(call.name)
+
+            result_text = "\n".join(
+                item.text
+                for item in result.content
+                if hasattr(item, "text")
+            )
+
+            if result.isError:
+                result_text = "Tool error: " + result_text
+
+            contents.append(
+                types.Content(
+                    role="user",
+                    parts=[
+                        types.Part.from_function_response(
+                            name=call.name,
+                            response={
+                                "result": result_text
+                            },
+                        )
+                    ],
+                )
+            )
+
+    return "Gemini reached the tool-call limit."
+
+
+async def close_gemini():
+    await gemini.aio.aclose()
+
+
+def _run_direct_tool(fn, *args, **kwargs):
+    ensure_indexes()
+    return fn(*args, **kwargs)
+
+
+async def add_expense_to_database(
+    title: str,
+    amount: float,
+    category: str,
+    date: str = ""
+):
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.add_expense,
+        title=title,
+        amount=amount,
+        category=category,
+        date=date,
+    )
+
+    if not result_text.startswith("Error:"):
+        _invalidate_for_tool("add_expense")
+
+    return result_text
+
+
+async def get_expenses_from_database():
+    cache_key = ("expenses", "all")
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.get_expenses,
+    )
+
+    if not result_text.startswith("Error:"):
+        _cache.set(cache_key, result_text)
+
+    return result_text
+
+
+async def delete_expense_from_database(expense_id: str):
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.delete_expense,
+        expense_id=expense_id,
+    )
+
+    if result_text.startswith("Error:"):
+        raise Exception(result_text)
+
+    _invalidate_for_tool("delete_expense")
+    return result_text
+
+
+async def update_expense_in_database(
+    expense_id: str,
+    amount: float = 0,
+    category: str = ""
+):
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.update_expense,
+        expense_id=expense_id,
+        amount=amount,
+        category=category,
+    )
+
+    if result_text.startswith("Error:"):
+        raise Exception(result_text)
+
+    _invalidate_for_tool("update_expense")
+    return result_text
+
+
+async def set_budget_in_database(
+    category: str,
+    amount: float,
+    year: int,
+    month: int
+):
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.set_monthly_budget,
+        category=category,
+        amount=amount,
+        year=year,
+        month=month,
+    )
+
+    if result_text.startswith("Error:"):
+        raise Exception(result_text)
+
+    _invalidate_for_tool("set_monthly_budget")
+    return result_text
+
+
+async def get_budgets_from_database(
+    year: int = 0,
+    month: int = 0
+):
+    cache_key = ("budgets", year, month)
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.get_all_budgets,
+        year=year,
+        month=month,
+    )
+
+    if result_text.startswith("Error:"):
+        raise Exception(result_text)
+
+    _cache.set(cache_key, result_text)
+    return result_text
+
+
+async def get_category_spending_from_database(
+    start_date: str,
+    end_date: str
+):
+    cache_key = ("spending", start_date, end_date)
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.get_category_wise_spending,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+    if result_text.startswith("Error:"):
+        raise Exception(result_text)
+
+    _cache.set(cache_key, result_text)
+    return result_text
+
+
+async def check_budget_status_from_database(
+    category: str,
+    year: int,
+    month: int
+):
+    cache_key = ("budget_status", category.strip().lower(), year, month)
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.check_budget_status,
+        category=category,
+        year=year,
+        month=month,
+    )
+
+    if result_text.startswith("Error:"):
+        raise Exception(result_text)
+
+    _cache.set(cache_key, result_text)
+    return result_text

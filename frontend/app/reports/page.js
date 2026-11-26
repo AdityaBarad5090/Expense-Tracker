@@ -1,0 +1,627 @@
+
+"use client";
+
+import { useState, useEffect, useMemo } from "react";
+import DataTable from "../components/DataTable";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
+import * as XLSX from "xlsx";
+import {
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  LineChart,
+  Line,
+  Dot,
+} from "recharts";
+
+export default function Reports() {
+  const today = new Date();
+
+  const [month, setMonth] = useState(String(today.getMonth() + 1));
+  const [year, setYear] = useState(String(today.getFullYear()));
+
+  const [categories, setCategories] = useState([]);
+  const [monthlyExpenses, setMonthlyExpenses] = useState([]);
+  const [dailyTrends, setDailyTrends] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [highestCategory, setHighestCategory] = useState("None");
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const monthNames = [
+    "January", "February", "March", "April",
+    "May", "June", "July", "August",
+    "September", "October", "November", "December",
+  ];
+
+  const chartColors = [
+    "#3B82F6",
+    "#22C55E",
+    "#A855F7",
+    "#F97316",
+    "#EC4899",
+    "#EAB308",
+    "#6366F1",
+  ];
+
+  const colors = [
+    "bg-blue-500",
+    "bg-green-500",
+    "bg-purple-500",
+    "bg-orange-500",
+    "bg-pink-500",
+    "bg-yellow-500",
+    "bg-indigo-500",
+  ];
+
+  const fetchReport = async () => {
+    try {
+      setLoading(true);
+      setMessage("");
+
+      const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
+      const lastDay = new Date(Number(year), Number(month), 0).getDate();
+      const endDate = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+
+      const [response, expensesResponse] = await Promise.all([
+        fetch(
+          `http://127.0.0.1:8000/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
+        ),
+        fetch("http://127.0.0.1:8000/expenses"),
+      ]);
+
+      const [data, expensesData] = await Promise.all([
+        response.json(),
+        expensesResponse.json(),
+      ]);
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Failed to fetch report.");
+      }
+
+      const reportText = data.spending || "";
+      const parsedCategories = [];
+
+      reportText.split("\n").forEach((line) => {
+        const match = line.match(
+          /^(.+?):\s*([\d.]+)\s*\((\d+)\s+expenses?\)$/i
+        );
+
+        if (match) {
+          parsedCategories.push({
+            name: match[1].trim(),
+            amount: Number(match[2]),
+            count: Number(match[3]),
+          });
+        }
+      });
+
+      const totalMatch = reportText.match(
+        /Total Spending:\s*([\d.]+)/i
+      );
+
+      const highestMatch = reportText.match(
+        /Highest Spending Category:\s*(.+)/i
+      );
+
+      parsedCategories.sort((a, b) => b.amount - a.amount);
+
+      setCategories(parsedCategories);
+      setTotal(totalMatch ? Number(totalMatch[1]) : 0);
+      setHighestCategory(
+        highestMatch ? highestMatch[1].trim() : "None"
+      );
+
+      if (expensesResponse.ok && expensesData.success) {
+  const expenseList =
+    typeof expensesData.expenses === "string"
+      ? JSON.parse(expensesData.expenses)
+      : expensesData.expenses;
+
+  const selectedMonth = `${year}-${String(month).padStart(2, "0")}`;
+
+  const filteredMonthExpenses = expenseList.filter((expense) =>
+    expense.date?.startsWith(selectedMonth)
+  );
+
+  setMonthlyExpenses(filteredMonthExpenses);
+
+  const dailyTotals = {};
+
+  filteredMonthExpenses.forEach((expense) => {
+      const date = expense.date;
+
+      dailyTotals[date] =
+        (dailyTotals[date] || 0) + Number(expense.amount);
+    });
+
+  const trendData = Object.entries(dailyTotals)
+    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .map(([date, amount]) => ({
+      date: date.slice(8),
+      amount,
+    }));
+
+  setDailyTrends(trendData);
+}
+    } catch (error) {
+      console.error("Report error:", error);
+      setMessage(error.message);
+      setCategories([]);
+      setTotal(0);
+      setHighestCategory("None");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchReport();
+  }, [month, year]);
+
+  // Export report as PDF
+const exportPDF = () => {
+  const doc = new jsPDF();
+
+  doc.setFontSize(18);
+  doc.text("Expense Report", 14, 20);
+
+  doc.setFontSize(12);
+  doc.text(
+    `Period: ${monthNames[Number(month) - 1]} ${year}`,
+    14,
+    30
+  );
+
+  doc.text(`Total Spending: Rs. ${total}`, 14, 40);
+  doc.text(`Highest Category: ${highestCategory}`, 14, 50);
+
+  autoTable(doc, {
+    startY: 60,
+    head: [["Category", "Amount", "Expenses"]],
+    body: categories.map((item) => [
+      item.name,
+      `Rs. ${item.amount}`,
+      item.count,
+    ]),
+  });
+
+  doc.save(`Expense-Report-${year}-${month}.pdf`);
+};
+
+// Export report as Excel
+const exportExcel = () => {
+  const reportData = categories.map((item) => ({
+    Category: item.name,
+    Amount: item.amount,
+    Expenses: item.count,
+  }));
+
+  const worksheet = XLSX.utils.json_to_sheet(reportData);
+
+  XLSX.utils.sheet_add_aoa(
+    worksheet,
+    [
+      ["Expense Report"],
+      [`Period: ${monthNames[Number(month) - 1]} ${year}`],
+      [`Total Spending: ${total}`],
+      [`Highest Category: ${highestCategory}`],
+      [],
+    ],
+    { origin: "A1" }
+  );
+
+  const workbook = XLSX.utils.book_new();
+
+  XLSX.utils.book_append_sheet(
+    workbook,
+    worksheet,
+    "Expense Report"
+  );
+
+  XLSX.writeFile(
+    workbook,
+    `Expense-Report-${year}-${month}.xlsx`
+  );
+};
+
+  const reportCategoryOptions = useMemo(() => {
+    return Array.from(
+      new Set(monthlyExpenses.map((e) => e.category).filter(Boolean))
+    );
+  }, [monthlyExpenses]);
+
+  const categoryTableColumns = [
+    {
+      key: "name",
+      label: "Category",
+      render: (item) => (
+        <span className="font-medium text-gray-800">{item.name}</span>
+      ),
+    },
+    {
+      key: "count",
+      label: "Expenses",
+      sortValue: (item) => Number(item.count),
+    },
+    {
+      key: "amount",
+      label: "Total Amount",
+      sortValue: (item) => Number(item.amount),
+      render: (item) => (
+        <span className="font-medium text-gray-800">
+          ₹{item.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ),
+    },
+    {
+      key: "share",
+      label: "Share %",
+      sortValue: (item) => (total > 0 ? (item.amount / total) * 100 : 0),
+      render: (item) => {
+        const pct = total > 0 ? (item.amount / total) * 100 : 0;
+        return `${pct.toFixed(1)}%`;
+      },
+    },
+  ];
+
+  const reportTransactionColumns = [
+    {
+      key: "title",
+      label: "Title",
+      render: (expense) => (
+        <span className="font-medium text-gray-800">{expense.title}</span>
+      ),
+    },
+    {
+      key: "category",
+      label: "Category",
+      render: (expense) => (
+        <span className="inline-block rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
+          {expense.category}
+        </span>
+      ),
+    },
+    {
+      key: "date",
+      label: "Date",
+    },
+    {
+      key: "amount",
+      label: "Amount",
+      sortValue: (expense) => Number(expense.amount),
+      render: (expense) => (
+        <span className="font-medium text-gray-800">
+          ₹{Number(expense.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-gray-100 p-8">
+      <h1 className="text-3xl font-bold text-gray-800">
+        Expense Reports
+      </h1>
+
+      <p className="mt-2 text-gray-500">
+        Analyze your spending and financial activity.
+      </p>
+
+      {/* Filters */}
+     {/* Filters and Export Buttons */}
+<div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-white p-6 shadow-sm">
+  <div className="flex flex-wrap gap-4">
+        <select
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          className="rounded-lg border p-3"
+        >
+          {monthNames.map((item, index) => (
+            <option key={item} value={String(index + 1)}>
+              {item}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={year}
+          onChange={(e) => setYear(e.target.value)}
+          className="rounded-lg border p-3"
+        >
+          <option value="2025">2025</option>
+          <option value="2026">2026</option>
+          <option value="2027">2027</option>
+        </select>
+      </div>
+  <div className="flex flex-wrap gap-3 mt-4">
+    <button
+      onClick={exportPDF}
+      disabled={loading || categories.length === 0}
+      className="rounded-lg bg-red-600 px-5 py-3 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+    >
+      Download PDF
+    </button>
+
+    <button
+      onClick={exportExcel}
+      disabled={loading || categories.length === 0}
+      className="rounded-lg bg-green-600 px-5 py-3 font-medium text-white hover:bg-green-700 disabled:opacity-50"
+    >
+      Download Excel
+    </button>
+  </div>
+        </div>
+
+
+      {loading ? (
+        <div className="mt-8 rounded-xl bg-white p-6 text-gray-500 shadow-sm">
+          Loading expense report...
+        </div>
+      ) : (
+        <>
+          {message && (
+            <p className="mt-6 rounded-lg bg-red-100 p-3 text-red-700">
+              {message}
+            </p>
+          )}
+
+          {/* Summary */}
+          <div className="mt-8 grid gap-6 md:grid-cols-3">
+            <div className="rounded-xl bg-white p-6 shadow-sm">
+              <p className="text-gray-500">Total Spending</p>
+              <h2 className="mt-3 text-3xl font-bold text-gray-800">
+                ₹{total.toLocaleString("en-IN", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </h2>
+              <p className="mt-2 text-sm text-gray-500">
+                {monthNames[Number(month) - 1]} {year}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-6 shadow-sm">
+              <p className="text-gray-500">Expense Categories</p>
+              <h2 className="mt-3 text-3xl font-bold text-gray-800">
+                {categories.length}
+              </h2>
+              <p className="mt-2 text-sm text-gray-500">
+                Categories with spending
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-6 shadow-sm">
+              <p className="text-gray-500">
+                Highest Spending Category
+              </p>
+              <h2 className="mt-3 text-2xl font-bold text-gray-800">
+                {highestCategory}
+              </h2>
+              <p className="mt-2 text-sm text-gray-500">
+                Top spending category
+              </p>
+            </div>
+          </div>
+
+          {/* Charts */}
+          {categories.length > 0 && (
+            <div className="mt-8 grid gap-6 lg:grid-cols-2">
+              {/* Pie Chart */}
+              <div className="rounded-xl bg-white p-6 shadow-sm">
+                <h2 className="mb-6 text-xl font-bold text-gray-800">
+                  Category-wise Spending Distribution
+                </h2>
+
+                <div className="h-80">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={categories}
+                        dataKey="amount"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={100}
+                        label={({ name, percent }) =>
+                          `${name} ${(percent * 100).toFixed(1)}%`
+                        }
+                      >
+                        {categories.map((category, index) => (
+                          <Cell
+                            key={category.name}
+                            fill={chartColors[index % chartColors.length]}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(value) => [
+                          `₹${Number(value).toLocaleString("en-IN")}`,
+                          "Spending",
+                        ]}
+                      />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Bar Chart */}
+              <div className="rounded-xl bg-white p-6 shadow-sm">
+                <h2 className="mb-6 text-xl font-bold text-gray-800">
+                  Category Spending Comparison
+                </h2>
+
+                <div className="h-80">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={categories}
+                      margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="name" />
+                      <YAxis />
+                      <Tooltip
+                        formatter={(value) => [
+                          `₹${Number(value).toLocaleString("en-IN")}`,
+                          "Spending",
+                        ]}
+                      />
+                      <Bar
+                        dataKey="amount"
+                        fill="#3B82F6"
+                        radius={[6, 6, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+          )}
+
+{/* Daily Expense Trends */}
+<div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
+  <h2 className="mb-6 text-xl font-bold text-gray-800">
+    Daily Expense Trends
+  </h2>
+
+  {dailyTrends.length === 0 ? (
+    <p className="text-gray-500">
+      No daily expense data available for this month.
+    </p>
+  ) : (
+    <div className="h-80">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart
+          data={dailyTrends}
+          margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+        >
+          <CartesianGrid strokeDasharray="3 3" />
+          <XAxis
+            dataKey="date"
+            label={{
+              value: "Day of Month",
+              position: "insideBottom",
+              offset: -5,
+            }}
+          />
+          <YAxis />
+          <Tooltip
+            formatter={(value) => [
+              `₹${Number(value).toLocaleString("en-IN")}`,
+              "Daily Spending",
+            ]}
+          />
+          <Line
+            type="monotone"
+            dataKey="amount"
+            stroke="#8B5CF6"
+            strokeWidth={3}
+            dot={{ r: 5 }}
+            activeDot={{ r: 7 }}
+          />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  )}
+</div>
+          {/* Category Report */}
+          <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
+            <h2 className="mb-6 text-xl font-bold text-gray-800">
+              Category-wise Spending
+            </h2>
+
+            {categories.length === 0 ? (
+              <p className="text-gray-500">
+                No expenses found for this month.
+              </p>
+            ) : (
+              <div className="space-y-6">
+                {categories.map((category, index) => {
+                  const percentage =
+                    total > 0
+                      ? (category.amount / total) * 100
+                      : 0;
+
+                  return (
+                    <div key={category.name}>
+                      <div className="mb-2 flex justify-between gap-3">
+                        <span className="font-medium text-gray-700">
+                          {category.name}
+                        </span>
+
+                        <span className="text-right text-gray-600">
+                          ₹{category.amount.toLocaleString("en-IN")} (
+                          {percentage.toFixed(1)}%)
+                        </span>
+                      </div>
+
+                      <div className="h-3 rounded-full bg-gray-200">
+                        <div
+                          className={`h-3 rounded-full ${colors[index % colors.length]}`}
+                          style={{ width: `${percentage}%` }}
+                        />
+                      </div>
+
+                      <p className="mt-1 text-xs text-gray-400">
+                        {category.count} expenses
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Category Breakdown Data Table */}
+          <div className="mt-8">
+            <DataTable
+              title="Category Breakdown Table"
+              data={categories}
+              columns={categoryTableColumns}
+              searchPlaceholder="Search categories..."
+              searchFields={["name"]}
+              defaultSort={{ key: "amount", direction: "desc" }}
+              initialPageSize={10}
+              emptyMessage="No category spending found for this month."
+              rowKey={(item) => item.name}
+            />
+          </div>
+
+          {/* Monthly Transactions Data Table */}
+          <div className="mt-8">
+            <DataTable
+              title="Monthly Transactions"
+              data={monthlyExpenses}
+              columns={reportTransactionColumns}
+              searchPlaceholder="Search transactions by title, category, or date..."
+              searchFields={["title", "category", "date"]}
+              filters={[
+                {
+                  type: "select",
+                  key: "category",
+                  label: "Category",
+                  options: reportCategoryOptions,
+                },
+                { type: "dateRange", key: "date", dateKey: "date" },
+              ]}
+              defaultSort={{ key: "date", direction: "desc" }}
+              initialPageSize={10}
+              emptyMessage="No transactions found for this month."
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+

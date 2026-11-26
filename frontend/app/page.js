@@ -1,0 +1,565 @@
+
+"use client";
+
+import { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
+import DataTable from "./components/DataTable";
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  Legend,
+} from "recharts";
+
+export default function Home() {
+  const today = new Date();
+  const currentYear = today.getFullYear();
+  const currentMonth = today.getMonth() + 1;
+
+  const [month, setMonth] = useState(currentMonth);
+  const [year, setYear] = useState(currentYear);
+  const period = `${year}-${String(month).padStart(2, "0")}`;
+
+  const monthNames = [
+    "January", "February", "March", "April",
+    "May", "June", "July", "August",
+    "September", "October", "November", "December",
+  ];
+  const yearOptions = Array.from(
+    new Set([currentYear - 1, currentYear, currentYear + 1, 2025, 2026, 2027])
+  ).sort((a, b) => a - b);
+
+  const [summary, setSummary] = useState({
+    totalExpenses: 0,
+    monthlyBudget: 0,
+    remainingBudget: 0,
+    highestCategory: "None",
+    recentExpenses: [],
+  });
+
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+  const [previousMonthExpenses, setPreviousMonthExpenses] = useState(0);
+  const [spendingChange, setSpendingChange] = useState(0);
+  const [monthlyTrends, setMonthlyTrends] = useState([]);
+  const [categorySpending, setCategorySpending] = useState([]);
+
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      setMessage("");
+
+      const startDate = `${period}-01`;
+      const lastDay = new Date(year, month, 0).getDate();
+      const endDate = `${period}-${String(lastDay).padStart(2, "0")}`;
+
+      // Fetch expenses, monthly budgets, and category spending concurrently
+      const [expenseResponse, budgetResponse, spendingResponse] =
+        await Promise.all([
+          fetch("http://127.0.0.1:8000/expenses"),
+          fetch(`http://127.0.0.1:8000/budgets?year=${year}&month=${month}`),
+          fetch(
+            `http://127.0.0.1:8000/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
+          ),
+        ]);
+
+      const [expenseData, budgetData, spendingData] = await Promise.all([
+        expenseResponse.json(),
+        budgetResponse.json(),
+        spendingResponse.json(),
+      ]);
+
+      if (!expenseResponse.ok || !expenseData.success) {
+        throw new Error("Failed to fetch expenses.");
+      }
+
+      if (!budgetResponse.ok || !budgetData.success) {
+        throw new Error("Failed to fetch budgets.");
+      }
+
+      if (!spendingResponse.ok || !spendingData.success) {
+        throw new Error("Failed to fetch category spending.");
+      }
+
+      let expenses = expenseData.expenses || [];
+
+      // MCP returns expenses as a JSON string
+      if (typeof expenses === "string") {
+        expenses = JSON.parse(expenses);
+      }
+
+      // Filter current month's expenses
+      const monthlyExpenses = expenses.filter((expense) =>
+        String(expense.date || "").startsWith(period)
+      );
+
+      const totalExpenses = monthlyExpenses.reduce(
+        (total, expense) => total + Number(expense.amount || 0),
+        0
+      );
+
+      // Calculate previous month's spending
+      const previousDate = new Date(year, month - 2, 1);
+
+      const previousPeriod = `${previousDate.getFullYear()}-${String(
+        previousDate.getMonth() + 1
+      ).padStart(2, "0")}`;
+
+      const previousMonthData = expenses.filter((expense) =>
+        String(expense.date || "").startsWith(previousPeriod)
+      );
+
+      const previousTotal = previousMonthData.reduce(
+        (total, expense) => total + Number(expense.amount || 0),
+        0
+      );
+
+      // Calculate spending percentage change
+      const change =
+        previousTotal > 0
+          ? ((totalExpenses - previousTotal) / previousTotal) * 100
+          : 0;
+
+      setPreviousMonthExpenses(previousTotal);
+      setSpendingChange(change);
+
+      // Calculate last 6 months spending
+      const trends = [];
+
+      for (let i = 5; i >= 0; i--) {
+        const date = new Date(year, month - 1 - i, 1);
+
+        const trendYear = date.getFullYear();
+        const trendMonth = date.getMonth() + 1;
+
+        const trendPeriod = `${trendYear}-${String(trendMonth).padStart(2, "0")}`;
+
+        const monthTotal = expenses
+          .filter((expense) =>
+            String(expense.date || "").startsWith(trendPeriod)
+          )
+          .reduce(
+            (total, expense) => total + Number(expense.amount || 0),
+            0
+          );
+
+        trends.push({
+          month: date.toLocaleString("en-IN", { month: "short" }),
+          spending: monthTotal,
+        });
+      }
+
+      setMonthlyTrends(trends);
+
+      const budgetText = budgetData.budgets || "";
+
+      const budgetMatches = budgetText.matchAll(
+        /Category: .*? \| Period: .*? \| Budget: ([\d.]+)/g
+      );
+
+      let monthlyBudget = 0;
+
+      for (const match of budgetMatches) {
+        monthlyBudget += Number(match[1]);
+      }
+
+      const remainingBudget = monthlyBudget - totalExpenses;
+
+      const report = spendingData.spending || "";
+
+      const highestMatch = report.match(
+        /Highest Spending Category:\s*(.+)/i
+      );
+
+      const highestCategory = highestMatch
+        ? highestMatch[1].trim()
+        : "None";
+
+      // Extract category-wise spending (supports custom multi-word / symbol categories)
+      const categoryData = [];
+
+      report.split("\n").forEach((line) => {
+        const match = line.match(
+          /^(.+?):\s*([\d.]+)\s*\((\d+)\s+expenses?\)$/i
+        );
+        if (match) {
+          categoryData.push({
+            name: match[1].trim(),
+            amount: Number(match[2]),
+            count: Number(match[3]),
+          });
+        }
+      });
+
+      setCategorySpending(categoryData);
+
+      // Sort monthly expenses by date (newest first)
+      const recentExpenses = [...monthlyExpenses].sort(
+        (a, b) => new Date(b.date) - new Date(a.date)
+      );
+
+      setSummary({
+        totalExpenses,
+        monthlyBudget,
+        remainingBudget,
+        highestCategory,
+        recentExpenses,
+      });
+    } catch (error) {
+      console.error("Dashboard error:", error);
+      setMessage(error.message || "Failed to load dashboard.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [month, year]);
+
+  const dashboardCategoryOptions = useMemo(() => {
+    return Array.from(
+      new Set(summary.recentExpenses.map((e) => e.category).filter(Boolean))
+    );
+  }, [summary.recentExpenses]);
+
+  const dashboardExpenseColumns = [
+    {
+      key: "title",
+      label: "Title",
+      render: (expense) => (
+        <span className="font-medium text-gray-800">{expense.title}</span>
+      ),
+    },
+    {
+      key: "category",
+      label: "Category",
+      render: (expense) => (
+        <span className="inline-block rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
+          {expense.category}
+        </span>
+      ),
+    },
+    {
+      key: "date",
+      label: "Date",
+    },
+    {
+      key: "amount",
+      label: "Amount",
+      sortValue: (expense) => Number(expense.amount),
+      render: (expense) => (
+        <span className="font-medium text-gray-800">
+          ₹{Number(expense.amount).toFixed(2)}
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-gray-100">
+      <main className=" p-8">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-3xl font-bold text-gray-800">
+              Dashboard
+            </h2>
+
+            <p className="mt-2 text-gray-500">
+              Welcome to your AI Expense Tracker.
+            </p>
+
+            <p className="mt-1 text-sm text-gray-400">
+              Monthly Overview: {monthNames[month - 1]} {year} ({period})
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-white p-3 shadow-sm">
+            <select
+              aria-label="Select Month"
+              value={month}
+              onChange={(e) => setMonth(Number(e.target.value))}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500"
+            >
+              {monthNames.map((name, index) => (
+                <option key={name} value={index + 1}>
+                  {name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Select Year"
+              value={year}
+              onChange={(e) => setYear(Number(e.target.value))}
+              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+
+            {(month !== currentMonth || year !== currentYear) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMonth(currentMonth);
+                  setYear(currentYear);
+                }}
+                className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-medium text-blue-600 hover:bg-blue-100"
+              >
+                Current Month
+              </button>
+            )}
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="rounded-xl bg-white p-6 text-gray-500 shadow-sm">
+            Loading dashboard data...
+          </div>
+        ) : (
+          <>
+            {message && (
+              <p className="mb-5 rounded-lg bg-red-100 p-3 text-red-700">
+                {message}
+              </p>
+            )}
+
+            {/* Summary Cards */}
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-5">
+              <div className="rounded-xl bg-white p-6 shadow-sm">
+                <p className="text-gray-500">Total Expenses</p>
+
+                <h3 className="mt-3 text-3xl font-bold text-gray-800">
+                  ₹{summary.totalExpenses.toFixed(2)}
+                </h3>
+              </div>
+
+              <div className="rounded-xl bg-white p-6 shadow-sm">
+                <p className="text-gray-500">Monthly Budget</p>
+
+                <h3 className="mt-3 text-3xl font-bold text-gray-800">
+                  ₹{summary.monthlyBudget.toFixed(2)}
+                </h3>
+              </div>
+
+              <div className="rounded-xl bg-white p-6 shadow-sm">
+                <p className="text-gray-500">Remaining Budget</p>
+
+                <h3
+                  className={`mt-3 text-3xl font-bold ${summary.remainingBudget < 0
+                    ? "text-red-600"
+                    : "text-green-600"
+                    }`}
+                >
+                  ₹{summary.remainingBudget.toFixed(2)}
+                </h3>
+              </div>
+
+              <div className="rounded-xl bg-white p-6 shadow-sm">
+                <p className="text-gray-500">
+                  Highest Spending Category
+                </p>
+
+                <h3 className="mt-3 text-2xl font-bold text-gray-800">
+                  {summary.highestCategory}
+                </h3>
+              </div>
+            </div>
+
+
+
+            {/* Monthly Spending Comparison */}
+            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
+              <p className="text-gray-500">Spending Comparison</p>
+
+              <h3
+                className={`mt-3 text-2xl font-bold ${spendingChange > 0
+                  ? "text-red-600"
+                  : spendingChange < 0
+                    ? "text-green-600"
+                    : "text-gray-800"
+                  }`}
+              >
+                {previousMonthExpenses > 0
+                  ? `${spendingChange > 0 ? "+" : ""}${spendingChange.toFixed(1)}%`
+                  : "N/A"}
+              </h3>
+
+              <p className="mt-2 text-sm text-gray-500">
+                Compared to previous month
+              </p>
+
+              <p className="mt-1 text-sm text-gray-500">
+                Previous: ₹{previousMonthExpenses.toFixed(2)}
+              </p>
+
+              <p className="mt-1 text-sm text-gray-500">
+                {spendingChange > 0
+                  ? "Spending increased"
+                  : spendingChange < 0
+                    ? "Spending decreased"
+                    : "No change"}
+              </p>
+            </div>
+
+            {/* Monthly Expenses Data Table */}
+            <div className="mt-8">
+              <DataTable
+                title="Monthly Expenses"
+                headerRight={
+                  <Link
+                    href="/expenses"
+                    className="text-sm font-medium text-blue-600 hover:text-blue-700"
+                  >
+                    View All
+                  </Link>
+                }
+                data={summary.recentExpenses}
+                columns={dashboardExpenseColumns}
+                searchPlaceholder="Search monthly expenses..."
+                searchFields={["title", "category", "date"]}
+                filters={[
+                  {
+                    type: "select",
+                    key: "category",
+                    label: "Category",
+                    options: dashboardCategoryOptions,
+                  },
+                  { type: "dateRange", key: "date", dateKey: "date" },
+                ]}
+                defaultSort={{ key: "date", direction: "desc" }}
+                initialPageSize={5}
+                emptyMessage="No expenses found for this month."
+              />
+            </div>
+
+            {/* Category-Wise Expense Chart */}
+            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
+              <h3 className="mb-6 text-xl font-bold text-gray-800">
+                Category-Wise Spending
+              </h3>
+
+              {categorySpending.length === 0 ? (
+                <p className="text-gray-500">
+                  No category spending data available.
+                </p>
+              ) : (
+                <div className="flex flex-col items-center">
+                  <div className="h-80 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={categorySpending}
+                          dataKey="amount"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          outerRadius={110}
+                          label={({ name, percent }) =>
+                            `${name} ${(percent * 100).toFixed(0)}%`
+                          }
+                        >
+                          {categorySpending.map((entry, index) => (
+                            <Cell
+                              key={`category-${index}`}
+                              fill={[
+                                "#2563EB",
+                                "#16A34A",
+                                "#F59E0B",
+                                "#DC2626",
+                                "#9333EA",
+                                "#0891B2",
+                                "#EA580C",
+                                "#64748B",
+                              ][index % 8]}
+                            />
+                          ))}
+                        </Pie>
+
+                        <Tooltip
+                          formatter={(value) => [
+                            `₹${Number(value).toLocaleString("en-IN")}`,
+                            "Amount",
+                          ]}
+                        />
+
+                        <Legend />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Monthly Spending Trend */}
+            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
+              <h3 className="mb-6 text-xl font-bold text-gray-800">
+                Monthly Spending Trend
+              </h3>
+
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={monthlyTrends}
+                    margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" />
+
+                    <XAxis dataKey="month" />
+
+                    <YAxis />
+
+                    <Tooltip
+                      formatter={(value) => [
+                        `₹${Number(value).toLocaleString("en-IN")}`,
+                        "Spending",
+                      ]}
+                    />
+
+                    <Line
+                      type="monotone"
+                      dataKey="spending"
+                      stroke="#2563EB"
+                      strokeWidth={3}
+                      dot={{ r: 5 }}
+                      activeDot={{ r: 7 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* AI Assistant */}
+            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
+              <h3 className="text-xl font-bold text-gray-800">
+                AI Expense Assistant
+              </h3>
+
+              <p className="mt-2 text-gray-500">
+                Ask Gemini AI about your expenses and spending habits.
+              </p>
+
+              <Link
+                href="/assistant"
+                className="mt-5 inline-block rounded-lg bg-blue-600 px-5 py-3 text-white hover:bg-blue-700"
+              >
+                Start Chatting
+              </Link>
+            </div>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
