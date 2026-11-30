@@ -142,19 +142,19 @@ export default function DataTable({
   };
 
   return (
-    <div className="rounded-xl bg-white p-6 shadow-sm">
+    <div className="rounded-xl bg-white p-4 shadow-sm sm:p-6">
       {(title || headerRight) && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
           {title && (
-            <h2 className="text-xl font-bold text-gray-800">{title}</h2>
+            <h2 className="text-lg font-bold text-gray-800 sm:text-xl">{title}</h2>
           )}
           {headerRight}
         </div>
       )}
 
       {/* Search & Filters Toolbar */}
-      <div className="mb-5 flex flex-wrap items-end gap-3">
-        <div className="min-w-[220px] flex-1">
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
+        <div className="w-full sm:min-w-[220px] sm:flex-1">
           <label className="mb-1 block text-xs font-medium text-gray-500">
             Search
           </label>
@@ -171,7 +171,7 @@ export default function DataTable({
         </div>
 
         {selectFilters.map((filter) => (
-          <div key={filter.key} className="min-w-[150px]">
+          <div key={filter.key} className="w-full sm:w-auto sm:min-w-[150px]">
             <label className="mb-1 block text-xs font-medium text-gray-500">
               {filter.label}
             </label>
@@ -201,7 +201,7 @@ export default function DataTable({
         ))}
 
         {dateFilter && (
-          <>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-end sm:gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-gray-500">
                 From Date
@@ -213,7 +213,7 @@ export default function DataTable({
                   setDateFrom(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500"
+                className="w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm text-gray-700 outline-none focus:border-blue-500 sm:px-3"
               />
             </div>
 
@@ -228,17 +228,17 @@ export default function DataTable({
                   setDateTo(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500"
+                className="w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm text-gray-700 outline-none focus:border-blue-500 sm:px-3"
               />
             </div>
-          </>
+          </div>
         )}
 
         {hasActiveFilters && (
           <button
             type="button"
             onClick={clearAllFilters}
-            className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 sm:w-auto"
           >
             Clear Filters
           </button>
@@ -246,15 +246,15 @@ export default function DataTable({
       </div>
 
       {/* Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left">
+      <div className="mobile-scroll-x -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <table className="min-w-full text-left">
           <thead>
             <tr className="border-b bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
               {columns.map((column) => (
                 <th
                   key={column.key}
                   onClick={() => handleSort(column)}
-                  className={`p-3 font-semibold ${
+                  className={`whitespace-nowrap px-2.5 py-2.5 font-semibold sm:p-3 ${
                     column.align === "right" ? "text-right" : "text-left"
                   } ${
                     column.sortable !== false
@@ -292,7 +292,7 @@ export default function DataTable({
                     {columns.map((column) => (
                       <td
                         key={column.key}
-                        className={`p-3 text-sm text-gray-700 ${
+                        className={`whitespace-nowrap px-2.5 py-2.5 text-sm text-gray-700 sm:whitespace-normal sm:p-3 ${
                           column.align === "right" ? "text-right" : "text-left"
                         }`}
                       >
@@ -310,7 +310,7 @@ export default function DataTable({
       </div>
 
       {/* Pagination & Summary Footer */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm text-gray-500">
+      <div className="mt-4 flex flex-col gap-3 border-t pt-4 text-sm text-gray-500 sm:flex-row sm:items-center sm:justify-between">
         <div>
           Showing{" "}
           <span className="font-medium text-gray-700">
@@ -326,7 +326,7 @@ export default function DataTable({
           )}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
           <div className="flex items-center gap-2">
             <span>Rows:</span>
             <select
@@ -350,18 +350,18 @@ export default function DataTable({
               type="button"
               disabled={safePage <= 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="rounded-md border border-gray-300 px-3 py-1 text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-md border border-gray-300 px-3 py-1.5 text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Prev
             </button>
-            <span>
+            <span className="whitespace-nowrap">
               Page {safePage} of {totalPages}
             </span>
             <button
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              className="rounded-md border border-gray-300 px-3 py-1 text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-md border border-gray-300 px-3 py-1.5 text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Next
             </button>

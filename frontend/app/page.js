@@ -265,28 +265,28 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-gray-100">
-      <main className=" p-8">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+      <main className="p-4 sm:p-6 lg:p-8">
+        <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-3xl font-bold text-gray-800">
+            <h2 className="text-2xl font-bold text-gray-800 sm:text-3xl">
               Dashboard
             </h2>
 
-            <p className="mt-2 text-gray-500">
+            <p className="mt-1 text-sm text-gray-500 sm:mt-2 sm:text-base">
               Welcome to your AI Expense Tracker.
             </p>
 
-            <p className="mt-1 text-sm text-gray-400">
+            <p className="mt-1 text-xs text-gray-400 sm:text-sm">
               Monthly Overview: {monthNames[month - 1]} {year} ({period})
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-white p-3 shadow-sm">
+          <div className="grid w-full grid-cols-2 gap-2 rounded-xl bg-white p-3 shadow-sm sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-3">
             <select
               aria-label="Select Month"
               value={month}
               onChange={(e) => setMonth(Number(e.target.value))}
-              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500"
+              className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500 sm:w-auto"
             >
               {monthNames.map((name, index) => (
                 <option key={name} value={index + 1}>
@@ -299,7 +299,7 @@ export default function Home() {
               aria-label="Select Year"
               value={year}
               onChange={(e) => setYear(Number(e.target.value))}
-              className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500"
+              className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-blue-500 sm:w-auto"
             >
               {yearOptions.map((y) => (
                 <option key={y} value={y}>
@@ -315,7 +315,7 @@ export default function Home() {
                   setMonth(currentMonth);
                   setYear(currentYear);
                 }}
-                className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-medium text-blue-600 hover:bg-blue-100"
+                className="col-span-2 rounded-lg bg-blue-50 px-3 py-2 text-sm font-medium text-blue-600 hover:bg-blue-100 sm:col-span-1"
               >
                 Current Month
               </button>
@@ -324,40 +324,40 @@ export default function Home() {
         </div>
 
         {loading ? (
-          <div className="rounded-xl bg-white p-6 text-gray-500 shadow-sm">
+          <div className="rounded-xl bg-white p-5 text-gray-500 shadow-sm sm:p-6">
             Loading dashboard data...
           </div>
         ) : (
           <>
             {message && (
-              <p className="mb-5 rounded-lg bg-red-100 p-3 text-red-700">
+              <p className="mb-5 rounded-lg bg-red-100 p-3 text-sm text-red-700">
                 {message}
               </p>
             )}
 
             {/* Summary Cards */}
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-5">
-              <div className="rounded-xl bg-white p-6 shadow-sm">
-                <p className="text-gray-500">Total Expenses</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">
+              <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+                <p className="text-sm text-gray-500 sm:text-base">Total Expenses</p>
 
-                <h3 className="mt-3 text-3xl font-bold text-gray-800">
+                <h3 className="mt-2 text-2xl font-bold text-gray-800 sm:mt-3 sm:text-3xl">
                   ₹{summary.totalExpenses.toFixed(2)}
                 </h3>
               </div>
 
-              <div className="rounded-xl bg-white p-6 shadow-sm">
-                <p className="text-gray-500">Monthly Budget</p>
+              <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+                <p className="text-sm text-gray-500 sm:text-base">Monthly Budget</p>
 
-                <h3 className="mt-3 text-3xl font-bold text-gray-800">
+                <h3 className="mt-2 text-2xl font-bold text-gray-800 sm:mt-3 sm:text-3xl">
                   ₹{summary.monthlyBudget.toFixed(2)}
                 </h3>
               </div>
 
-              <div className="rounded-xl bg-white p-6 shadow-sm">
-                <p className="text-gray-500">Remaining Budget</p>
+              <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+                <p className="text-sm text-gray-500 sm:text-base">Remaining Budget</p>
 
                 <h3
-                  className={`mt-3 text-3xl font-bold ${summary.remainingBudget < 0
+                  className={`mt-2 text-2xl font-bold sm:mt-3 sm:text-3xl ${summary.remainingBudget < 0
                     ? "text-red-600"
                     : "text-green-600"
                     }`}
@@ -366,12 +366,12 @@ export default function Home() {
                 </h3>
               </div>
 
-              <div className="rounded-xl bg-white p-6 shadow-sm">
-                <p className="text-gray-500">
+              <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+                <p className="text-sm text-gray-500 sm:text-base">
                   Highest Spending Category
                 </p>
 
-                <h3 className="mt-3 text-2xl font-bold text-gray-800">
+                <h3 className="mt-2 text-xl font-bold text-gray-800 sm:mt-3 sm:text-2xl">
                   {summary.highestCategory}
                 </h3>
               </div>
@@ -380,7 +380,7 @@ export default function Home() {
 
 
             {/* Monthly Spending Comparison */}
-            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
+            <div className="mt-6 rounded-xl bg-white p-5 shadow-sm sm:mt-8 sm:p-6">
               <p className="text-gray-500">Spending Comparison</p>
 
               <h3
@@ -445,8 +445,8 @@ export default function Home() {
             </div>
 
             {/* Category-Wise Expense Chart */}
-            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
-              <h3 className="mb-6 text-xl font-bold text-gray-800">
+            <div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+              <h3 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
                 Category-Wise Spending
               </h3>
 
@@ -456,7 +456,7 @@ export default function Home() {
                 </p>
               ) : (
                 <div className="flex flex-col items-center">
-                  <div className="h-80 w-full">
+                  <div className="h-64 w-full sm:h-80">
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie
@@ -465,7 +465,7 @@ export default function Home() {
                           nameKey="name"
                           cx="50%"
                           cy="50%"
-                          outerRadius={110}
+                          outerRadius="70%"
                           label={({ name, percent }) =>
                             `${name} ${(percent * 100).toFixed(0)}%`
                           }
@@ -503,16 +503,16 @@ export default function Home() {
             </div>
 
             {/* Monthly Spending Trend */}
-            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
-              <h3 className="mb-6 text-xl font-bold text-gray-800">
+            <div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+              <h3 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
                 Monthly Spending Trend
               </h3>
 
-              <div className="h-80">
+              <div className="h-64 sm:h-80">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={monthlyTrends}
-                    margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+                    margin={{ top: 10, right: 12, left: -10, bottom: 10 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" />
 
@@ -541,18 +541,18 @@ export default function Home() {
             </div>
 
             {/* AI Assistant */}
-            <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
-              <h3 className="text-xl font-bold text-gray-800">
+            <div className="mt-6 rounded-xl bg-white p-5 shadow-sm sm:mt-8 sm:p-6">
+              <h3 className="text-lg font-bold text-gray-800 sm:text-xl">
                 AI Expense Assistant
               </h3>
 
-              <p className="mt-2 text-gray-500">
+              <p className="mt-2 text-sm text-gray-500 sm:text-base">
                 Ask Gemini AI about your expenses and spending habits.
               </p>
 
               <Link
                 href="/assistant"
-                className="mt-5 inline-block rounded-lg bg-blue-600 px-5 py-3 text-white hover:bg-blue-700"
+                className="mt-4 inline-block w-full rounded-lg bg-blue-600 px-5 py-3 text-center text-white hover:bg-blue-700 sm:mt-5 sm:w-auto"
               >
                 Start Chatting
               </Link>

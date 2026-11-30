@@ -231,14 +231,14 @@ export default function Expenses() {
   ];
 
   return (
-    <div className="min-h-screen bg-gray-100 p-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="min-h-screen bg-gray-100 p-4 sm:p-6 lg:p-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-gray-800">
+          <h1 className="text-2xl font-bold text-gray-800 sm:text-3xl">
             Expenses
           </h1>
 
-          <p className="mt-2 text-gray-500">
+          <p className="mt-1 text-sm text-gray-500 sm:mt-2 sm:text-base">
             Manage and track your daily expenses.
           </p>
         </div>
@@ -246,21 +246,21 @@ export default function Expenses() {
         <button
           type="button"
           onClick={handleOpenAddForm}
-          className="rounded-lg bg-blue-600 px-5 py-3 font-medium text-white shadow-sm hover:bg-blue-700"
+          className="w-full rounded-lg bg-blue-600 px-5 py-3 font-medium text-white shadow-sm hover:bg-blue-700 sm:w-auto"
         >
           + Add Expense
         </button>
       </div>
 
       {!isFormOpen && message && (
-        <p className="mt-6 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
+        <p className="mt-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-700 sm:mt-6">
           {message}
         </p>
       )}
 
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-xl rounded-xl bg-white p-6 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-6 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-800">
                 {editingId ? "Edit Expense" : "Add New Expense"}

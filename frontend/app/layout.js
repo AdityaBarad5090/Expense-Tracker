@@ -24,10 +24,10 @@ export default function RootLayout({ children }) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full">
+      <body className="min-h-full bg-gray-100">
         <Sidebar />
 
-        <main className="ml-64 min-h-screen">
+        <main className="min-h-screen md:ml-64">
           {children}
         </main>
       </body>

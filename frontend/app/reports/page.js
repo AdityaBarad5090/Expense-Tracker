@@ -308,78 +308,78 @@ const exportExcel = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-gray-100 p-8">
-      <h1 className="text-3xl font-bold text-gray-800">
+    <div className="min-h-screen bg-gray-100 p-4 sm:p-6 lg:p-8">
+      <h1 className="text-2xl font-bold text-gray-800 sm:text-3xl">
         Expense Reports
       </h1>
 
-      <p className="mt-2 text-gray-500">
+      <p className="mt-1 text-sm text-gray-500 sm:mt-2 sm:text-base">
         Analyze your spending and financial activity.
       </p>
 
-      {/* Filters */}
-     {/* Filters and Export Buttons */}
-<div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-white p-6 shadow-sm">
-  <div className="flex flex-wrap gap-4">
-        <select
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-          className="rounded-lg border p-3"
-        >
-          {monthNames.map((item, index) => (
-            <option key={item} value={String(index + 1)}>
-              {item}
-            </option>
-          ))}
-        </select>
+      {/* Filters and Export Buttons */}
+      <div className="mt-6 flex flex-col gap-4 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:gap-4">
+          <select
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 p-2.5 text-sm sm:w-auto sm:p-3 sm:text-base"
+          >
+            {monthNames.map((item, index) => (
+              <option key={item} value={String(index + 1)}>
+                {item}
+              </option>
+            ))}
+          </select>
 
-        <select
-          value={year}
-          onChange={(e) => setYear(e.target.value)}
-          className="rounded-lg border p-3"
-        >
-          <option value="2025">2025</option>
-          <option value="2026">2026</option>
-          <option value="2027">2027</option>
-        </select>
-      </div>
-  <div className="flex flex-wrap gap-3 mt-4">
-    <button
-      onClick={exportPDF}
-      disabled={loading || categories.length === 0}
-      className="rounded-lg bg-red-600 px-5 py-3 font-medium text-white hover:bg-red-700 disabled:opacity-50"
-    >
-      Download PDF
-    </button>
-
-    <button
-      onClick={exportExcel}
-      disabled={loading || categories.length === 0}
-      className="rounded-lg bg-green-600 px-5 py-3 font-medium text-white hover:bg-green-700 disabled:opacity-50"
-    >
-      Download Excel
-    </button>
-  </div>
+          <select
+            value={year}
+            onChange={(e) => setYear(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 p-2.5 text-sm sm:w-auto sm:p-3 sm:text-base"
+          >
+            <option value="2025">2025</option>
+            <option value="2026">2026</option>
+            <option value="2027">2027</option>
+          </select>
         </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
+          <button
+            onClick={exportPDF}
+            disabled={loading || categories.length === 0}
+            className="rounded-lg bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50 sm:px-5 sm:py-3 sm:text-base"
+          >
+            Download PDF
+          </button>
+
+          <button
+            onClick={exportExcel}
+            disabled={loading || categories.length === 0}
+            className="rounded-lg bg-green-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 sm:px-5 sm:py-3 sm:text-base"
+          >
+            Download Excel
+          </button>
+        </div>
+      </div>
 
 
       {loading ? (
-        <div className="mt-8 rounded-xl bg-white p-6 text-gray-500 shadow-sm">
+        <div className="mt-6 rounded-xl bg-white p-5 text-gray-500 shadow-sm sm:mt-8 sm:p-6">
           Loading expense report...
         </div>
       ) : (
         <>
           {message && (
-            <p className="mt-6 rounded-lg bg-red-100 p-3 text-red-700">
+            <p className="mt-6 rounded-lg bg-red-100 p-3 text-sm text-red-700">
               {message}
             </p>
           )}
 
           {/* Summary */}
-          <div className="mt-8 grid gap-6 md:grid-cols-3">
-            <div className="rounded-xl bg-white p-6 shadow-sm">
-              <p className="text-gray-500">Total Spending</p>
-              <h2 className="mt-3 text-3xl font-bold text-gray-800">
+          <div className="mt-6 grid gap-4 sm:mt-8 sm:gap-6 md:grid-cols-3">
+            <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+              <p className="text-sm text-gray-500 sm:text-base">Total Spending</p>
+              <h2 className="mt-2 text-2xl font-bold text-gray-800 sm:mt-3 sm:text-3xl">
                 ₹{total.toLocaleString("en-IN", {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
@@ -390,9 +390,9 @@ const exportExcel = () => {
               </p>
             </div>
 
-            <div className="rounded-xl bg-white p-6 shadow-sm">
-              <p className="text-gray-500">Expense Categories</p>
-              <h2 className="mt-3 text-3xl font-bold text-gray-800">
+            <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+              <p className="text-sm text-gray-500 sm:text-base">Expense Categories</p>
+              <h2 className="mt-2 text-2xl font-bold text-gray-800 sm:mt-3 sm:text-3xl">
                 {categories.length}
               </h2>
               <p className="mt-2 text-sm text-gray-500">
@@ -400,11 +400,11 @@ const exportExcel = () => {
               </p>
             </div>
 
-            <div className="rounded-xl bg-white p-6 shadow-sm">
-              <p className="text-gray-500">
+            <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+              <p className="text-sm text-gray-500 sm:text-base">
                 Highest Spending Category
               </p>
-              <h2 className="mt-3 text-2xl font-bold text-gray-800">
+              <h2 className="mt-2 text-xl font-bold text-gray-800 sm:mt-3 sm:text-2xl">
                 {highestCategory}
               </h2>
               <p className="mt-2 text-sm text-gray-500">
@@ -415,14 +415,14 @@ const exportExcel = () => {
 
           {/* Charts */}
           {categories.length > 0 && (
-            <div className="mt-8 grid gap-6 lg:grid-cols-2">
+            <div className="mt-6 grid gap-6 sm:mt-8 lg:grid-cols-2">
               {/* Pie Chart */}
-              <div className="rounded-xl bg-white p-6 shadow-sm">
-                <h2 className="mb-6 text-xl font-bold text-gray-800">
+              <div className="rounded-xl bg-white p-4 shadow-sm sm:p-6">
+                <h2 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
                   Category-wise Spending Distribution
                 </h2>
 
-                <div className="h-80">
+                <div className="h-64 sm:h-80">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <Pie
@@ -431,7 +431,7 @@ const exportExcel = () => {
                         nameKey="name"
                         cx="50%"
                         cy="50%"
-                        outerRadius={100}
+                        outerRadius="70%"
                         label={({ name, percent }) =>
                           `${name} ${(percent * 100).toFixed(1)}%`
                         }
@@ -456,16 +456,16 @@ const exportExcel = () => {
               </div>
 
               {/* Bar Chart */}
-              <div className="rounded-xl bg-white p-6 shadow-sm">
-                <h2 className="mb-6 text-xl font-bold text-gray-800">
+              <div className="rounded-xl bg-white p-4 shadow-sm sm:p-6">
+                <h2 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
                   Category Spending Comparison
                 </h2>
 
-                <div className="h-80">
+                <div className="h-64 sm:h-80">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={categories}
-                      margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+                      margin={{ top: 10, right: 12, left: -10, bottom: 10 }}
                     >
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="name" />
@@ -489,8 +489,8 @@ const exportExcel = () => {
           )}
 
 {/* Daily Expense Trends */}
-<div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
-  <h2 className="mb-6 text-xl font-bold text-gray-800">
+<div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+  <h2 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
     Daily Expense Trends
   </h2>
 
@@ -499,11 +499,11 @@ const exportExcel = () => {
       No daily expense data available for this month.
     </p>
   ) : (
-    <div className="h-80">
+    <div className="h-64 sm:h-80">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart
           data={dailyTrends}
-          margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+          margin={{ top: 10, right: 12, left: -10, bottom: 10 }}
         >
           <CartesianGrid strokeDasharray="3 3" />
           <XAxis
@@ -535,8 +535,8 @@ const exportExcel = () => {
   )}
 </div>
           {/* Category Report */}
-          <div className="mt-8 rounded-xl bg-white p-6 shadow-sm">
-            <h2 className="mb-6 text-xl font-bold text-gray-800">
+          <div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+            <h2 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
               Category-wise Spending
             </h2>
 

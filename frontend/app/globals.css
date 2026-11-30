@@ -1,4 +1,3 @@
-
 @import "tailwindcss";
 
 :root {
@@ -18,6 +17,8 @@ body {
   background: #f3f4f6;
   color: #171717;
   font-family: Arial, Helvetica, sans-serif;
+  overflow-x: hidden;
+  max-width: 100vw;
 }
 
 input,
@@ -30,4 +31,31 @@ textarea {
 input::placeholder,
 textarea::placeholder {
   color: #9ca3af;
+}
+
+/* Mobile-specific responsive rules & media queries */
+@media (max-width: 767px) {
+  html,
+  body {
+    font-size: 15px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Prevent iOS Safari auto-zoom when tapping form controls */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* Smooth momentum scrolling for wide tables */
+  .mobile-scroll-x {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 480px) {
+  .recharts-legend-wrapper {
+    font-size: 12px !important;
+  }
 }

@@ -113,7 +113,7 @@ export default function CategorySelect({
   if (isAdding) {
     return (
       <div className="space-y-2">
-        <div className="flex gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <input
             type="text"
             value={newCategory}
@@ -133,27 +133,29 @@ export default function CategorySelect({
             }}
             placeholder="Enter custom category (e.g. Rent, Subscriptions)"
             autoFocus
-            className="flex-1 rounded-lg border border-gray-300 p-3 text-sm outline-none focus:border-blue-500"
+            className="min-w-0 flex-1 rounded-lg border border-gray-300 p-3 text-sm outline-none focus:border-blue-500"
           />
 
-          <button
-            type="button"
-            onClick={handleAddCustom}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            Add
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handleAddCustom}
+              className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 sm:flex-initial"
+            >
+              Add
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setIsAdding(false);
-              setInputError("");
-            }}
-            className="rounded-lg bg-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-300"
-          >
-            Cancel
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsAdding(false);
+                setInputError("");
+              }}
+              className="flex-1 rounded-lg bg-gray-200 px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-300 sm:flex-initial"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
 
         {inputError && (
@@ -168,7 +170,7 @@ export default function CategorySelect({
       <select
         value={value}
         onChange={handleSelectChange}
-        className={`${className} flex-1`}
+        className={`${className} min-w-0 flex-1`}
       >
         {options.map((cat) => (
           <option key={cat} value={cat}>
@@ -185,7 +187,7 @@ export default function CategorySelect({
           setNewCategory("");
           setInputError("");
         }}
-        className="whitespace-nowrap rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100"
+        className="shrink-0 whitespace-nowrap rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100"
       >
         + Custom
       </button>

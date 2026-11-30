@@ -67,17 +67,17 @@ export default function Assistant() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-gray-100 p-8">
-      <h1 className="text-3xl font-bold text-gray-800">
+    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col bg-gray-100 p-4 sm:p-6 md:min-h-screen lg:p-8">
+      <h1 className="text-2xl font-bold text-gray-800 sm:text-3xl">
         AI Expense Assistant
       </h1>
 
-      <p className="mt-2 text-gray-500">
+      <p className="mt-1 text-sm text-gray-500 sm:mt-2 sm:text-base">
         Chat with Gemini AI about your financial activities.
       </p>
 
-      <div className="mt-8 flex flex-1 flex-col rounded-xl bg-white p-6 shadow-sm">
-        <div className="flex-1 space-y-5 overflow-y-auto">
+      <div className="mt-4 flex flex-1 flex-col rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+        <div className="flex-1 space-y-4 overflow-y-auto sm:space-y-5">
           {messages.map((item, index) => (
             <div
               key={index}
@@ -86,7 +86,7 @@ export default function Assistant() {
               }`}
             >
               <div
-                className={`max-w-[75%] whitespace-pre-wrap rounded-xl p-4 ${
+                className={`max-w-[90%] whitespace-pre-wrap rounded-xl p-3 text-sm sm:max-w-[75%] sm:p-4 sm:text-base ${
                   item.role === "user"
                     ? "bg-blue-600 text-white"
                     : "bg-gray-100 text-gray-800"
@@ -106,7 +106,7 @@ export default function Assistant() {
 
         <form
           onSubmit={handleSubmit}
-          className="mt-6 flex gap-3 border-t pt-5"
+          className="mt-4 flex gap-2 border-t pt-4 sm:mt-6 sm:gap-3 sm:pt-5"
         >
           <input
             type="text"
@@ -114,13 +114,13 @@ export default function Assistant() {
             onChange={(e) => setMessage(e.target.value)}
             placeholder="Ask about your expenses..."
             disabled={loading}
-            className="flex-1 rounded-lg border border-gray-300 p-3 outline-none focus:border-blue-500 disabled:bg-gray-100"
+            className="min-w-0 flex-1 rounded-lg border border-gray-300 p-3 text-sm outline-none focus:border-blue-500 disabled:bg-gray-100 sm:text-base"
           />
 
           <button
             type="submit"
             disabled={loading || !message.trim()}
-            className="rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="shrink-0 rounded-lg bg-blue-600 px-4 py-3 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:px-6 sm:text-base"
           >
             {loading ? "Sending..." : "Send"}
           </button>
