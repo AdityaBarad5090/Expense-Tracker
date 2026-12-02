@@ -18,13 +18,28 @@ export const metadata = {
   description: "AI-powered Expense Management Application",
 };
 
+const themeInitScript = `
+  try {
+    var t = localStorage.getItem('expenseai_theme');
+    if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  } catch (e) {}
+`;
+
 export default function RootLayout({ children }) {
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-gray-100">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="min-h-full bg-gray-100 dark:bg-slate-900">
         <Sidebar />
 
         <main className="min-h-screen md:ml-64">

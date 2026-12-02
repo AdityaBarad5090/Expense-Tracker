@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #f3f4f6;
   --foreground: #171717;
@@ -19,6 +21,7 @@ body {
   font-family: Arial, Helvetica, sans-serif;
   overflow-x: hidden;
   max-width: 100vw;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 input,
@@ -31,6 +34,132 @@ textarea {
 input::placeholder,
 textarea::placeholder {
   color: #9ca3af;
+}
+
+/* Dark Mode Palette */
+html.dark,
+html.dark body {
+  background: #0f172a;
+  color: #f1f5f9;
+  color-scheme: dark;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  color: #f1f5f9;
+  background-color: #0f172a;
+  border-color: #334155;
+  color-scheme: dark;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+
+html.dark .bg-gray-100 {
+  background-color: #0f172a;
+}
+
+html.dark .bg-white {
+  background-color: #1e293b;
+}
+
+html.dark .bg-gray-50 {
+  background-color: #0f172a;
+}
+
+html.dark .bg-gray-200 {
+  background-color: #334155;
+}
+
+html.dark .text-gray-800 {
+  color: #f1f5f9;
+}
+
+html.dark .text-gray-700 {
+  color: #e2e8f0;
+}
+
+html.dark .text-gray-600 {
+  color: #cbd5e1;
+}
+
+html.dark .text-gray-500 {
+  color: #94a3b8;
+}
+
+html.dark .text-gray-400 {
+  color: #94a3b8;
+}
+
+html.dark .border-gray-300,
+html.dark .border-b,
+html.dark .border-t {
+  border-color: #334155;
+}
+
+html.dark .hover\:bg-gray-50:hover,
+html.dark .hover\:bg-gray-100:hover,
+html.dark .hover\:bg-gray-300:hover {
+  background-color: #334155;
+}
+
+html.dark .disabled\:bg-gray-100:disabled {
+  background-color: #0f172a;
+  color: #94a3b8;
+}
+
+html.dark .bg-blue-50 {
+  background-color: rgba(37, 99, 235, 0.2);
+}
+
+html.dark .text-blue-700,
+html.dark .text-blue-600 {
+  color: #93c5fd;
+}
+
+html.dark .bg-red-100 {
+  background-color: rgba(220, 38, 38, 0.2);
+}
+
+html.dark .text-red-700,
+html.dark .text-red-600 {
+  color: #fca5a5;
+}
+
+html.dark .bg-yellow-100 {
+  background-color: rgba(234, 179, 8, 0.2);
+}
+
+html.dark .text-yellow-700 {
+  color: #fde047;
+}
+
+html.dark .bg-green-100 {
+  background-color: rgba(22, 163, 74, 0.2);
+}
+
+html.dark .text-green-700,
+html.dark .text-green-600 {
+  color: #86efac;
+}
+
+html.dark .recharts-cartesian-grid line {
+  stroke: #334155;
+}
+
+html.dark .recharts-text,
+html.dark .recharts-legend-item-text {
+  fill: #cbd5e1 !important;
+  color: #cbd5e1 !important;
+}
+
+html.dark .recharts-default-tooltip {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
 }
 
 /* Mobile-specific responsive rules & media queries */

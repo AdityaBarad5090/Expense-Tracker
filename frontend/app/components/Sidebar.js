@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+
+const THEME_STORAGE_KEY = "expenseai_theme";
+const THEME_EVENT = "expenseai-theme-change";
 
 const menuItems = [
   { name: "Dashboard", path: "/", icon: "📊" },
@@ -12,9 +15,45 @@ const menuItems = [
   { name: "AI Assistant", path: "/assistant", icon: "🤖" },
 ];
 
+function subscribeTheme(callback) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", callback);
+  window.addEventListener(THEME_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(THEME_EVENT, callback);
+  };
+}
+
+function getThemeSnapshot() {
+  if (typeof document === "undefined") return "light";
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
+function getServerThemeSnapshot() {
+  return "light";
+}
+
 export default function Sidebar() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname();
+  const theme = useSyncExternalStore(
+    subscribeTheme,
+    getThemeSnapshot,
+    getServerThemeSnapshot
+  );
+  const isDark = theme === "dark";
+
+  const toggleTheme = () => {
+    const nextTheme = isDark ? "light" : "dark";
+    document.documentElement.classList.toggle("dark", nextTheme === "dark");
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    } catch {
+      // Ignore storage errors
+    }
+    window.dispatchEvent(new Event(THEME_EVENT));
+  };
 
   const activeItem =
     menuItems.find((item) => item.path === pathname) || menuItems[0];
@@ -22,7 +61,7 @@ export default function Sidebar() {
   return (
     <>
       {/* Mobile Top Navbar */}
-      <header className="sticky top-0 z-30 flex items-center justify-between bg-slate-900 px-4 py-3 text-white shadow-md md:hidden">
+      <header className="sticky top-0 z-30 flex items-center justify-between bg-slate-900 px-4 py-3 text-white shadow-md dark:border-b dark:border-slate-800 dark:bg-slate-950 md:hidden">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -48,9 +87,21 @@ export default function Sidebar() {
           <span className="text-lg font-bold tracking-tight">ExpenseAI</span>
         </div>
 
-        <span className="rounded-full bg-slate-800 px-3 py-1 text-xs font-medium text-gray-200">
-          {activeItem.icon} {activeItem.name}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-slate-800 px-3 py-1 text-xs font-medium text-gray-200">
+            {activeItem.icon} {activeItem.name}
+          </span>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            title={isDark ? "Light Mode" : "Dark Mode"}
+            className="rounded-lg bg-slate-800 p-2 text-sm text-gray-200 hover:bg-slate-700"
+          >
+            {isDark ? "☀️" : "🌙"}
+          </button>
+        </div>
       </header>
 
       {/* Mobile Backdrop */}
@@ -63,7 +114,7 @@ export default function Sidebar() {
 
       {/* Responsive Sidebar (Drawer on mobile, Fixed on md+) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-slate-900 p-6 text-white transition-transform duration-200 ease-in-out md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-slate-900 p-6 text-white transition-transform duration-200 ease-in-out dark:border-r dark:border-slate-800 dark:bg-slate-950 md:translate-x-0 ${
           isOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -100,6 +151,33 @@ export default function Sidebar() {
             );
           })}
         </nav>
+
+        {/* Dark / Light Mode Toggle */}
+        <div className="mt-auto border-t border-slate-800 pt-4">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            className="flex w-full items-center justify-between rounded-lg bg-slate-800/80 px-3 py-2.5 text-sm font-medium text-gray-200 transition hover:bg-slate-800"
+          >
+            <span className="flex items-center gap-2.5">
+              <span>{isDark ? "☀️" : "🌙"}</span>
+              <span>{isDark ? "Light Mode" : "Dark Mode"}</span>
+            </span>
+
+            <span
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                isDark ? "bg-blue-600" : "bg-slate-600"
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-slate-50 transition-transform ${
+                  isDark ? "translate-x-4.5" : "translate-x-1"
+                }`}
+              />
+            </span>
+          </button>
+        </div>
       </aside>
     </>
   );
