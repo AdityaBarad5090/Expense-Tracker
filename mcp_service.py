@@ -196,7 +196,7 @@ async def _ensure_mcp_worker() -> tuple[asyncio.Queue, types.GenerateContentConf
             )
             await _mcp_ready_event.wait()
 
-    if _mcp_tool_config is None:
+    if _mcp_queue is None or _mcp_tool_config is None:
         raise RuntimeError("Failed to initialize MCP tool configuration.")
 
     return _mcp_queue, _mcp_tool_config
