@@ -305,6 +305,72 @@ def set_monthly_budget(
 
 
 @mcp.tool()
+def update_monthly_budget(
+    original_category: str,
+    category: str,
+    amount: float,
+    year: int,
+    month: int,
+) -> str:
+    """Update an existing monthly budget's category or amount."""
+
+    original_category = original_category.strip()
+    category = category.strip()
+
+    if not original_category or not category:
+        return "Error: Category is required."
+
+    if amount <= 0:
+        return "Error: Budget amount must be greater than zero."
+
+    if year < 2000 or year > 2100:
+        return "Error: Please enter a valid year."
+
+    if month < 1 or month > 12:
+        return "Error: Month must be between 1 and 12."
+
+    budget_period = f"{year}-{month:02d}"
+
+    existing = budgets_collection.find_one(
+        {
+            "category": _case_insensitive_exact(original_category),
+            "period": budget_period,
+        },
+        {"_id": 1},
+    )
+    if not existing:
+        return f"Error: No budget found for {original_category} in {budget_period}."
+
+    if original_category.lower() != category.lower():
+        conflict = budgets_collection.find_one(
+            {
+                "category": _case_insensitive_exact(category),
+                "period": budget_period,
+            },
+            {"_id": 1},
+        )
+        if conflict:
+            return f"Error: A budget for {category} already exists in {budget_period}."
+
+    budgets_collection.update_one(
+        {"_id": existing["_id"]},
+        {
+            "$set": {
+                "category": category,
+                "amount": amount,
+            }
+        },
+    )
+
+    return (
+        f"Monthly budget updated successfully!\n"
+        f"Category: {category}\n"
+        f"Period: {budget_period}\n"
+        f"Budget: {amount:.2f}"
+    )
+
+
+@mcp.tool()
 def get_monthly_budget(
     category: str,
     year: int,

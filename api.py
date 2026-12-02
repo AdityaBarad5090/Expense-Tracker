@@ -16,6 +16,7 @@ from mcp_service import (
     delete_expense_from_database,
     update_expense_in_database,
     set_budget_in_database,
+    update_budget_in_database,
     get_budgets_from_database,
     get_category_spending_from_database,
     check_budget_status_from_database,
@@ -203,6 +204,14 @@ class BudgetRequest(BaseModel):
     month: int
 
 
+class UpdateBudgetRequest(BaseModel):
+    original_category: str
+    category: str
+    amount: float
+    year: int
+    month: int
+
+
 @app.post("/budgets")
 async def create_budget(request: BudgetRequest):
     try:
@@ -222,6 +231,29 @@ async def create_budget(request: BudgetRequest):
         return {
             "success": False,
             "message": str(e)
+        }
+
+
+@app.put("/budgets")
+async def update_budget(request: UpdateBudgetRequest):
+    try:
+        result = await update_budget_in_database(
+            original_category=request.original_category,
+            category=request.category,
+            amount=request.amount,
+            year=request.year,
+            month=request.month,
+        )
+
+        return {
+            "success": True,
+            "message": result,
+        }
+
+    except Exception as e:
+        return {
+            "success": False,
+            "message": str(e),
         }
 
 

@@ -34,6 +34,7 @@ MUTATING_TOOLS = frozenset({
     "delete_expense",
     "update_expense",
     "set_monthly_budget",
+    "update_monthly_budget",
 })
 
 
@@ -90,7 +91,7 @@ def clear_response_cache() -> None:
 def _invalidate_for_tool(tool_name: str) -> None:
     if tool_name in {"add_expense", "delete_expense", "update_expense"}:
         _cache.invalidate_namespaces("expenses", "spending", "budget_status", "ask")
-    elif tool_name == "set_monthly_budget":
+    elif tool_name in {"set_monthly_budget", "update_monthly_budget"}:
         _cache.invalidate_namespaces("budgets", "budget_status", "ask")
 
 
@@ -466,6 +467,30 @@ async def set_budget_in_database(
         raise Exception(result_text)
 
     _invalidate_for_tool("set_monthly_budget")
+    return result_text
+
+
+async def update_budget_in_database(
+    original_category: str,
+    category: str,
+    amount: float,
+    year: int,
+    month: int,
+):
+    result_text = await asyncio.to_thread(
+        _run_direct_tool,
+        mcp_tools_module.update_monthly_budget,
+        original_category=original_category,
+        category=category,
+        amount=amount,
+        year=year,
+        month=month,
+    )
+
+    if result_text.startswith("Error:"):
+        raise Exception(result_text)
+
+    _invalidate_for_tool("update_monthly_budget")
     return result_text
 
 

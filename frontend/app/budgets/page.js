@@ -14,6 +14,7 @@ export default function Budgets() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState(null);
 
   const year = today.getFullYear();
   const month = today.getMonth() + 1;
@@ -156,17 +157,29 @@ export default function Budgets() {
     setMessage("");
 
     try {
+      const isEditing = editingCategory !== null;
+
       const response = await fetch("http://127.0.0.1:8000/budgets", {
-        method: "POST",
+        method: isEditing ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          category,
-          amount: Number(amount),
-          year,
-          month,
-        }),
+        body: JSON.stringify(
+          isEditing
+            ? {
+                original_category: editingCategory,
+                category,
+                amount: Number(amount),
+                year,
+                month,
+              }
+            : {
+                category,
+                amount: Number(amount),
+                year,
+                month,
+              }
+        ),
       });
 
       const data = await response.json();
@@ -175,8 +188,14 @@ export default function Budgets() {
         throw new Error(data.message || "Failed to save budget.");
       }
 
-      setMessage("Monthly budget saved successfully!");
+      setMessage(
+        isEditing
+          ? "Monthly budget updated successfully!"
+          : "Monthly budget saved successfully!"
+      );
+      setEditingCategory(null);
       setAmount("");
+      setCategory("Food");
       setIsFormOpen(false);
 
       await fetchBudgets();
@@ -188,14 +207,26 @@ export default function Budgets() {
   };
 
   const handleOpenForm = () => {
+    setEditingCategory(null);
     setMessage("");
     setAmount("");
     setCategory("Food");
     setIsFormOpen(true);
   };
 
-  const handleCloseForm = () => {
+  const handleEdit = (budget) => {
+    setEditingCategory(budget.category);
+    setCategory(budget.category);
+    setAmount(String(budget.amount));
     setMessage("");
+    setIsFormOpen(true);
+  };
+
+  const handleCloseForm = () => {
+    setEditingCategory(null);
+    setMessage("");
+    setAmount("");
+    setCategory("Food");
     setIsFormOpen(false);
   };
 
@@ -278,6 +309,20 @@ export default function Budgets() {
         );
       },
     },
+    {
+      key: "actions",
+      label: "Actions",
+      sortable: false,
+      render: (b) => (
+        <button
+          type="button"
+          onClick={() => handleEdit(b)}
+          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+        >
+          Edit
+        </button>
+      ),
+    },
   ];
 
   return (
@@ -313,7 +358,7 @@ export default function Budgets() {
           <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-6 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-800">
-                Set Monthly Budget
+                {editingCategory ? "Edit Monthly Budget" : "Set Monthly Budget"}
               </h2>
 
               <button
@@ -366,7 +411,11 @@ export default function Budgets() {
                   disabled={loading}
                   className="flex-1 rounded-lg bg-blue-600 p-3 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
-                  {loading ? "Saving..." : "Set Budget"}
+                  {loading
+                    ? "Saving..."
+                    : editingCategory
+                    ? "Update Budget"
+                    : "Set Budget"}
                 </button>
 
                 <button
@@ -426,9 +475,19 @@ export default function Budgets() {
                   key={budget.id}
                   className="rounded-xl bg-white p-6 shadow-sm"
                 >
-                  <h3 className="text-lg font-bold text-gray-800">
-                    {budget.category}
-                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-lg font-bold text-gray-800">
+                      {budget.category}
+                    </h3>
+
+                    <button
+                      type="button"
+                      onClick={() => handleEdit(budget)}
+                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                    >
+                      Edit
+                    </button>
+                  </div>
 
                   <p className="mt-4 text-sm text-gray-500">
                     Monthly Budget
