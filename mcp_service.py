@@ -287,21 +287,48 @@ async def _generate_with_fallback(
     raise last_exc or RuntimeError("All Gemini models are currently unavailable.")
 
 
-async def ask_expense_assistant(question: str):
+async def ask_expense_assistant(
+    question: str,
+    history: list[Any] | None = None,
+):
+    recent_history = list(history or [])[-10:]
+    use_cache = len(recent_history) == 0
     cache_key = ("ask", question.strip())
-    hit, cached = _cache.get(cache_key)
-    if hit:
-        return cached
+
+    if use_cache:
+        hit, cached = _cache.get(cache_key)
+        if hit:
+            return cached
 
     _, tool_config = await _ensure_mcp_worker()
 
-    contents = [
+    contents: list[Any] = [
         "You are an intelligent AI financial assistant. "
         "Analyze expense data returned by MCP tools and provide "
         "clear spending insights. Never invent financial data. "
         "Use only retrieved data.",
-        question,
     ]
+
+    for item in recent_history:
+        if isinstance(item, dict):
+            item_role = item.get("role", "user")
+            item_text = str(item.get("text", "")).strip()
+        else:
+            item_role = getattr(item, "role", "user")
+            item_text = str(getattr(item, "text", "")).strip()
+
+        if not item_text:
+            continue
+
+        gemini_role = "model" if item_role == "assistant" else "user"
+        contents.append(
+            types.Content(
+                role=gemini_role,
+                parts=[types.Part.from_text(text=item_text)],
+            )
+        )
+
+    contents.append(question)
 
     mutated = False
     active_model: str | None = None
@@ -327,7 +354,7 @@ async def ask_expense_assistant(question: str):
 
         if not function_calls:
             answer = response.text or "No text response."
-            if not mutated:
+            if use_cache and not mutated:
                 _cache.set(cache_key, answer)
             return answer
 

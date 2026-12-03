@@ -1,31 +1,104 @@
-
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+const CHAT_STORAGE_KEY = "expenseai_chat_history";
+const CHAT_EVENT = "expenseai-chat-change";
+
+const INITIAL_MESSAGES = [
+  {
+    role: "assistant",
+    text: "Hello! I'm your AI Expense Assistant. Ask me anything about your expenses and spending habits.",
+  },
+];
+
+let cachedRaw = null;
+let cachedMessages = INITIAL_MESSAGES;
+
+function subscribeChat(callback) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", callback);
+  window.addEventListener(CHAT_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(CHAT_EVENT, callback);
+  };
+}
+
+function getChatSnapshot() {
+  if (typeof window === "undefined") return INITIAL_MESSAGES;
+  try {
+    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) {
+      cachedRaw = null;
+      cachedMessages = INITIAL_MESSAGES;
+      return INITIAL_MESSAGES;
+    }
+    if (raw === cachedRaw) {
+      return cachedMessages;
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      cachedRaw = raw;
+      cachedMessages = parsed;
+      return cachedMessages;
+    }
+  } catch {
+    // Ignore malformed storage
+  }
+  return INITIAL_MESSAGES;
+}
+
+function getServerChatSnapshot() {
+  return INITIAL_MESSAGES;
+}
+
+function writeChatMessages(nextMessages) {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(nextMessages);
+    cachedRaw = serialized;
+    cachedMessages = nextMessages;
+    window.localStorage.setItem(CHAT_STORAGE_KEY, serialized);
+    window.dispatchEvent(new Event(CHAT_EVENT));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export default function Assistant() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const messagesEndRef = useRef(null);
 
-  const [messages, setMessages] = useState([
-    {
-      role: "assistant",
-      text: "Hello! I'm your AI Expense Assistant. Ask me anything about your expenses and spending habits.",
-    },
-  ]);
+  const messages = useSyncExternalStore(
+    subscribeChat,
+    getChatSnapshot,
+    getServerChatSnapshot
+  );
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, loading]);
+
+  const handleClearChat = () => {
+    if (loading) return;
+    writeChatMessages(INITIAL_MESSAGES);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (!message.trim() || loading) return;
 
-    const userMessage = message;
-
-    setMessages((previous) => [
-      ...previous,
+    const userMessage = message.trim();
+    const historyToSend = messages.slice(1).slice(-10);
+    const updatedWithUser = [
+      ...messages,
       { role: "user", text: userMessage },
-    ]);
+    ];
 
+    writeChatMessages(updatedWithUser);
     setMessage("");
     setLoading(true);
 
@@ -37,6 +110,7 @@ export default function Assistant() {
         },
         body: JSON.stringify({
           question: userMessage,
+          history: historyToSend,
         }),
       });
 
@@ -46,16 +120,16 @@ export default function Assistant() {
 
       const data = await response.json();
 
-      setMessages((previous) => [
-        ...previous,
+      writeChatMessages([
+        ...updatedWithUser,
         {
           role: "assistant",
           text: data.answer,
         },
       ]);
-    } catch (error) {
-      setMessages((previous) => [
-        ...previous,
+    } catch {
+      writeChatMessages([
+        ...updatedWithUser,
         {
           role: "assistant",
           text: "Sorry, something went wrong. Please check whether the backend server is running.",
@@ -68,13 +142,28 @@ export default function Assistant() {
 
   return (
     <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col bg-gray-100 p-4 sm:p-6 md:min-h-screen lg:p-8">
-      <h1 className="text-2xl font-bold text-gray-800 sm:text-3xl">
-        AI Expense Assistant
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-800 sm:text-3xl">
+            AI Expense Assistant
+          </h1>
 
-      <p className="mt-1 text-sm text-gray-500 sm:mt-2 sm:text-base">
-        Chat with Gemini AI about your financial activities.
-      </p>
+          <p className="mt-1 text-sm text-gray-500 sm:mt-2 sm:text-base">
+            Chat with Gemini AI about your financial activities.
+          </p>
+        </div>
+
+        {messages.length > 1 && (
+          <button
+            type="button"
+            onClick={handleClearChat}
+            disabled={loading}
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-100 disabled:opacity-50"
+          >
+            Clear Chat
+          </button>
+        )}
+      </div>
 
       <div className="mt-4 flex flex-1 flex-col rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
         <div className="flex-1 space-y-4 overflow-y-auto sm:space-y-5">
@@ -102,6 +191,7 @@ export default function Assistant() {
               Gemini is thinking...
             </div>
           )}
+          <div ref={messagesEndRef} />
         </div>
 
         <form

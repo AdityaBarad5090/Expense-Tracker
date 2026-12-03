@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import time
+from typing import Literal
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -80,8 +81,14 @@ async def add_process_time_header(request: Request, call_next):
     return response
 
 
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+
+
 class QuestionRequest(BaseModel):
     question: str
+    history: list[ChatMessage] = []
 
 
 @app.get("/")
@@ -94,7 +101,10 @@ def home():
 @app.post("/ask")
 async def ask(request: QuestionRequest):
     try:
-        answer = await ask_expense_assistant(request.question)
+        answer = await ask_expense_assistant(
+            request.question,
+            history=request.history,
+        )
         return {
             "question": request.question,
             "answer": answer,
