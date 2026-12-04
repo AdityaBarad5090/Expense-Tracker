@@ -4,6 +4,7 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import DataTable from "./components/DataTable";
+import DashboardNotifications from "./components/DashboardNotifications";
 import {
   LineChart,
   Line,
@@ -50,6 +51,9 @@ export default function Home() {
   const [spendingChange, setSpendingChange] = useState(0);
   const [monthlyTrends, setMonthlyTrends] = useState([]);
   const [categorySpending, setCategorySpending] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [dismissedIds, setDismissedIds] = useState([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(true);
 
   const fetchDashboardData = async () => {
     try {
@@ -161,13 +165,17 @@ export default function Home() {
       const budgetText = budgetData.budgets || "";
 
       const budgetMatches = budgetText.matchAll(
-        /Category: .*? \| Period: .*? \| Budget: ([\d.]+)/g
+        /Category: (.*?) \| Period: .*? \| Budget: ([\d.]+)/g
       );
 
       let monthlyBudget = 0;
+      const parsedBudgets = [];
 
       for (const match of budgetMatches) {
-        monthlyBudget += Number(match[1]);
+        const budgetCat = match[1].trim();
+        const budgetAmt = Number(match[2]);
+        monthlyBudget += budgetAmt;
+        parsedBudgets.push({ category: budgetCat, amount: budgetAmt });
       }
 
       const remainingBudget = monthlyBudget - totalExpenses;
@@ -199,6 +207,85 @@ export default function Home() {
       });
 
       setCategorySpending(categoryData);
+
+      // Build Dashboard Notifications (over-budget, warnings, spending spike, unbudgeted categories)
+      const spendingMap = {};
+      categoryData.forEach((item) => {
+        spendingMap[item.name.toLowerCase()] = item.amount;
+      });
+
+      const budgetedKeys = new Set();
+      const generatedNotifications = [];
+
+      parsedBudgets.forEach((b) => {
+        const key = b.category.toLowerCase();
+        budgetedKeys.add(key);
+        const spent = spendingMap[key] || 0;
+        if (b.amount <= 0) return;
+
+        const pct = (spent / b.amount) * 100;
+        if (pct >= 100) {
+          generatedNotifications.push({
+            id: `over-${period}-${key}`,
+            type: "danger",
+            title: `Over Budget: ${b.category}`,
+            message: `Spent ₹${spent.toFixed(2)} of ₹${b.amount.toFixed(2)} (${pct.toFixed(0)}% used — ₹${(spent - b.amount).toFixed(2)} over).`,
+            actionLabel: "Adjust Budget",
+            actionHref: "/budgets",
+          });
+        } else if (pct >= 80) {
+          generatedNotifications.push({
+            id: `warn-${period}-${key}`,
+            type: "warning",
+            title: `Budget Warning: ${b.category}`,
+            message: `${pct.toFixed(0)}% of your ${b.category} budget used (₹${(b.amount - spent).toFixed(2)} remaining).`,
+            actionLabel: "View Budgets",
+            actionHref: "/budgets",
+          });
+        }
+      });
+
+      if (monthlyBudget > 0 && totalExpenses > monthlyBudget) {
+        generatedNotifications.push({
+          id: `overall-over-${period}`,
+          type: "danger",
+          title: "Total Monthly Budget Exceeded",
+          message: `Total spending (₹${totalExpenses.toFixed(2)}) exceeded your ₹${monthlyBudget.toFixed(2)} monthly budget by ₹${(totalExpenses - monthlyBudget).toFixed(2)}.`,
+          actionLabel: "View Reports",
+          actionHref: "/reports",
+        });
+      }
+
+      if (previousTotal > 0 && change >= 20) {
+        generatedNotifications.push({
+          id: `spike-${period}`,
+          type: "warning",
+          title: "Spending Spike Detected",
+          message: `Spending is up +${change.toFixed(1)}% compared to last month (₹${previousTotal.toFixed(2)}).`,
+          actionLabel: "View Reports",
+          actionHref: "/reports",
+        });
+      }
+
+      categoryData
+        .filter((item) => !budgetedKeys.has(item.name.toLowerCase()))
+        .slice(0, 2)
+        .forEach((item) => {
+          generatedNotifications.push({
+            id: `unbudgeted-${period}-${item.name.toLowerCase()}`,
+            type: "info",
+            title: `No Budget Set for ${item.name}`,
+            message: `₹${item.amount.toFixed(2)} spent across ${item.count} ${item.count === 1 ? "expense" : "expenses"} with no monthly limit.`,
+            actionLabel: "Set Budget",
+            actionHref: "/budgets",
+          });
+        });
+
+      const severityOrder = { danger: 0, warning: 1, info: 2 };
+      generatedNotifications.sort(
+        (a, b) => (severityOrder[a.type] ?? 9) - (severityOrder[b.type] ?? 9)
+      );
+      setNotifications(generatedNotifications);
 
       // Sort monthly expenses by date (newest first)
       const recentExpenses = [...monthlyExpenses].sort(
@@ -334,6 +421,22 @@ export default function Home() {
                 {message}
               </p>
             )}
+
+            <DashboardNotifications
+              notifications={notifications}
+              dismissedIds={dismissedIds}
+              onDismiss={(id) =>
+                setDismissedIds((prev) =>
+                  prev.includes(id) ? prev : [...prev, id]
+                )
+              }
+              onClearAll={() =>
+                setDismissedIds(notifications.map((n) => n.id))
+              }
+              onRestoreAll={() => setDismissedIds([])}
+              isOpen={notificationsOpen}
+              onToggleOpen={() => setNotificationsOpen((prev) => !prev)}
+            />
 
             {/* Summary Cards */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">

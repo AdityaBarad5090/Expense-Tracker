@@ -21,6 +21,7 @@ from mcp_service import (
     get_budgets_from_database,
     get_category_spending_from_database,
     check_budget_status_from_database,
+    suggest_expense_category,
     warm_up_mcp,
     close_mcp,
     close_gemini,
@@ -119,6 +120,29 @@ async def ask(request: QuestionRequest):
                 else f"Unable to process your question right now: {exc}"
             ),
         }
+
+class CategorySuggestRequest(BaseModel):
+    title: str
+    categories: list[str] = []
+
+
+@app.post("/expenses/suggest-category")
+async def suggest_category(request: CategorySuggestRequest):
+    try:
+        suggested = await suggest_expense_category(
+            title=request.title,
+            available_categories=request.categories,
+        )
+        return {
+            "success": True,
+            "category": suggested,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "message": str(e),
+        }
+
 
 @app.post("/expenses")
 async def create_expense(request: dict):

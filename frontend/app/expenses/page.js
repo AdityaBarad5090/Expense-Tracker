@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import DataTable from "../components/DataTable";
 import CategorySelect, { DEFAULT_CATEGORIES } from "../components/CategorySelect";
 
@@ -16,6 +16,9 @@ export default function Expenses() {
   const [message, setMessage] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [suggestingCategory, setSuggestingCategory] = useState(false);
+  const [aiSuggested, setAiSuggested] = useState(false);
+  const [categoryManuallyChanged, setCategoryManuallyChanged] = useState(false);
 
   useEffect(() => {
     fetchExpenses();
@@ -53,6 +56,9 @@ export default function Expenses() {
     setAmount("");
     setCategory("Food");
     setDate("");
+    setSuggestingCategory(false);
+    setAiSuggested(false);
+    setCategoryManuallyChanged(false);
   };
 
   const handleOpenAddForm = () => {
@@ -174,6 +180,62 @@ export default function Expenses() {
     const dynamic = expenses.map((e) => e.category).filter(Boolean);
     return Array.from(new Set([...DEFAULT_CATEGORIES, ...dynamic]));
   }, [expenses]);
+
+  const requestCategorySuggestion = useCallback(async (expenseTitle, signal) => {
+    const clean = expenseTitle.trim();
+    if (clean.length < 2) return;
+
+    setSuggestingCategory(true);
+    try {
+      const response = await fetch(
+        "http://127.0.0.1:8000/expenses/suggest-category",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            title: clean,
+            categories: categoryOptions,
+          }),
+          signal,
+        }
+      );
+
+      const data = await response.json();
+      if (response.ok && data.success && data.category) {
+        setCategory(data.category);
+        setAiSuggested(true);
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        console.error("Category suggestion error:", error);
+      }
+    } finally {
+      setSuggestingCategory(false);
+    }
+  }, [categoryOptions]);
+
+  useEffect(() => {
+    if (
+      !isFormOpen ||
+      editingId !== null ||
+      categoryManuallyChanged ||
+      title.trim().length < 3
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      requestCategorySuggestion(title, controller.signal);
+    }, 550);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [title, isFormOpen, editingId, categoryManuallyChanged, requestCategorySuggestion]);
 
   const expenseColumns = [
     {
@@ -309,12 +371,38 @@ export default function Expenses() {
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium text-gray-700">
-                  Category
-                </label>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <label className="block text-sm font-medium text-gray-700">
+                      Category
+                    </label>
+                    {aiSuggested && (
+                      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+                        ✨ AI suggested
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={suggestingCategory || title.trim().length < 2}
+                    onClick={() => {
+                      setCategoryManuallyChanged(false);
+                      requestCategorySuggestion(title);
+                    }}
+                    className="rounded-md bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {suggestingCategory ? "Detecting..." : "✨ AI Suggest"}
+                  </button>
+                </div>
+
                 <CategorySelect
                   value={category}
-                  onChange={setCategory}
+                  onChange={(val) => {
+                    setCategory(val);
+                    setCategoryManuallyChanged(true);
+                    setAiSuggested(false);
+                  }}
                   existingCategories={categoryOptions}
                 />
               </div>

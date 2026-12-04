@@ -590,3 +590,130 @@ async def check_budget_status_from_database(
 
     _cache.set(cache_key, result_text)
     return result_text
+
+
+DEFAULT_EXPENSE_CATEGORIES = (
+    "Food",
+    "Travel",
+    "Shopping",
+    "Entertainment",
+    "Health",
+    "Other",
+)
+
+_KEYWORD_CATEGORY_HINTS = {
+    "Food": (
+        "lunch", "dinner", "breakfast", "coffee", "tea", "cafe", "restaurant",
+        "pizza", "burger", "biryani", "zomato", "swiggy", "grocery", "groceries",
+        "milk", "snack", "snacks", "bakery", "food", "meal", "drink",
+    ),
+    "Travel": (
+        "uber", "ola", "rapido", "taxi", "cab", "auto", "bus", "train", "metro",
+        "flight", "airline", "fuel", "petrol", "diesel", "gas", "parking", "toll",
+        "hotel", "trip", "ticket", "travel",
+    ),
+    "Shopping": (
+        "amazon", "flipkart", "myntra", "shoes", "shirt", "clothes", "jeans",
+        "jacket", "electronics", "phone", "laptop", "mall", "store", "shopping",
+        "gift", "bag", "watch",
+    ),
+    "Entertainment": (
+        "movie", "cinema", "netflix", "spotify", "prime", "hotstar", "youtube",
+        "game", "gaming", "concert", "show", "ticket", "party", "club", "book",
+    ),
+    "Health": (
+        "doctor", "hospital", "clinic", "pharmacy", "medicine", "medical",
+        "tablet", "apollo", "dentist", "checkup", "lab", "gym", "fitness",
+        "health", "vitamin",
+    ),
+}
+
+
+def _fallback_category(title: str, allowed_categories: list[str]) -> str:
+    lower_title = title.lower()
+    allowed_map = {cat.lower(): cat for cat in allowed_categories}
+
+    for candidate, keywords in _KEYWORD_CATEGORY_HINTS.items():
+        if candidate.lower() in allowed_map and any(
+            kw in lower_title for kw in keywords
+        ):
+            return allowed_map[candidate.lower()]
+
+    if "other" in allowed_map:
+        return allowed_map["other"]
+    return allowed_categories[-1] if allowed_categories else "Other"
+
+
+def _match_allowed_category(raw_text: str, allowed_categories: list[str]) -> str | None:
+    cleaned = raw_text.strip().strip(".\"'` \n\r\t")
+    if not cleaned:
+        return None
+
+    lower_cleaned = cleaned.lower()
+    for cat in allowed_categories:
+        if cat.lower() == lower_cleaned:
+            return cat
+
+    for cat in allowed_categories:
+        if cat.lower() in lower_cleaned:
+            return cat
+
+    return None
+
+
+async def suggest_expense_category(
+    title: str,
+    available_categories: list[str] | None = None,
+) -> str:
+    """Use Gemini AI (with TTL cache and keyword fallback) to categorize an expense title."""
+    clean_title = title.strip()
+    seen: set[str] = set()
+    allowed_categories: list[str] = []
+
+    for cat in list(available_categories or []) + list(DEFAULT_EXPENSE_CATEGORIES):
+        trimmed = str(cat or "").strip()
+        if not trimmed:
+            continue
+        lower = trimmed.lower()
+        if lower not in seen:
+            seen.add(lower)
+            allowed_categories.append(trimmed)
+
+    if not clean_title:
+        return allowed_categories[0] if allowed_categories else "Food"
+
+    cache_key = (
+        "category_suggest",
+        clean_title.lower(),
+        tuple(c.lower() for c in allowed_categories),
+    )
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    prompt = (
+        "Classify this expense title into exactly ONE category from the allowed list. "
+        "Reply with ONLY the exact category name from the list and nothing else.\n"
+        f"Allowed categories: {', '.join(allowed_categories)}\n"
+        f"Expense title: {clean_title}"
+    )
+
+    chosen: str | None = None
+    try:
+        response, _ = await _generate_with_fallback(
+            contents=[prompt],
+            config=types.GenerateContentConfig(
+                temperature=0,
+                max_output_tokens=20,
+            ),
+        )
+        if response and response.text:
+            chosen = _match_allowed_category(response.text, allowed_categories)
+    except Exception:
+        chosen = None
+
+    if not chosen:
+        chosen = _fallback_category(clean_title, allowed_categories)
+
+    _cache.set(cache_key, chosen)
+    return chosen
