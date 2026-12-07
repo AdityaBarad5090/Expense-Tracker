@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import DataTable from "../components/DataTable";
+import { authFetch } from "../lib/auth";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
@@ -73,11 +74,15 @@ export default function Reports() {
       const endDate = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
 
       const [response, expensesResponse] = await Promise.all([
-        fetch(
-          `http://127.0.0.1:8000/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
+        authFetch(
+          `/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
         ),
-        fetch("http://127.0.0.1:8000/expenses"),
+        authFetch("/expenses"),
       ]);
+
+      if (response.status === 401 || expensesResponse.status === 401) {
+        return;
+      }
 
       const [data, expensesData] = await Promise.all([
         response.json(),

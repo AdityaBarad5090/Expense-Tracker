@@ -17,12 +17,21 @@ def _case_insensitive_exact(value: str) -> dict:
     }
 
 
+def _apply_user_scope(filters: dict, user_id: str) -> dict:
+    """Scope a MongoDB query filter to a specific user_id when provided."""
+    clean_user_id = user_id.strip()
+    if clean_user_id:
+        filters["user_id"] = clean_user_id
+    return filters
+
+
 @mcp.tool()
 def add_expense(
     title: str,
     amount: float,
     category: str,
-    date: str = ""
+    date: str = "",
+    user_id: str = "",
 ) -> str:
     """Add a new expense to the database."""
 
@@ -46,10 +55,12 @@ def add_expense(
         "date": expense_date,
         "created_at": datetime.now()
     }
+    if user_id.strip():
+        expense["user_id"] = user_id.strip()
 
     result = expenses_collection.insert_one(expense)
 
-    return f"Expense added successfully! Expense ID9: {result.inserted_id}"
+    return f"Expense added successfully! Expense ID: {result.inserted_id}"
 
 
 @mcp.tool()
@@ -57,11 +68,12 @@ def get_expenses(
     category: str = "",
     date: str = "",
     start_date: str = "",
-    end_date: str = ""
+    end_date: str = "",
+    user_id: str = "",
 ) -> str:
     """Get expenses filtered by category, date, or date range."""
 
-    filters = {}
+    filters = _apply_user_scope({}, user_id)
 
     if category.strip():
         filters["category"] = _case_insensitive_exact(category.strip())
@@ -124,7 +136,8 @@ def get_expenses(
 @mcp.tool()
 def get_category_wise_spending(
     start_date: str,
-    end_date: str
+    end_date: str,
+    user_id: str = "",
 ) -> str:
     """Calculate category-wise spending for a date range."""
 
@@ -137,14 +150,19 @@ def get_category_wise_spending(
     if start > end:
         return "Error: Start date cannot be after end date."
 
+    match_filter = _apply_user_scope(
+        {
+            "date": {
+                "$gte": start_date,
+                "$lte": end_date,
+            }
+        },
+        user_id,
+    )
+
     pipeline = [
         {
-            "$match": {
-                "date": {
-                    "$gte": start_date,
-                    "$lte": end_date
-                }
-            }
+            "$match": match_filter
         },
         {
             "$group": {
@@ -188,7 +206,7 @@ def get_category_wise_spending(
 
 
 @mcp.tool()
-def delete_expense(expense_id: str) -> str:
+def delete_expense(expense_id: str, user_id: str = "") -> str:
     """Delete an expense using its unique MongoDB ID."""
 
     expense_id = expense_id.strip()
@@ -202,7 +220,7 @@ def delete_expense(expense_id: str) -> str:
         return "Error: Invalid expense ID."
 
     result = expenses_collection.delete_one(
-        {"_id": object_id}
+        _apply_user_scope({"_id": object_id}, user_id)
     )
 
     if result.deleted_count == 1:
@@ -215,7 +233,8 @@ def delete_expense(expense_id: str) -> str:
 def update_expense(
     expense_id: str,
     amount: float = 0,
-    category: str = ""
+    category: str = "",
+    user_id: str = "",
 ) -> str:
     """Update an expense using its unique MongoDB ID."""
 
@@ -245,7 +264,7 @@ def update_expense(
         update_fields["category"] = category
 
     result = expenses_collection.update_one(
-        {"_id": object_id},
+        _apply_user_scope({"_id": object_id}, user_id),
         {"$set": update_fields}
     )
 
@@ -261,7 +280,8 @@ def set_monthly_budget(
     category: str,
     amount: float,
     year: int,
-    month: int
+    month: int,
+    user_id: str = "",
 ) -> str:
     """Set or update a monthly budget for an expense category."""
 
@@ -280,19 +300,24 @@ def set_monthly_budget(
         return "Error: Month must be between 1 and 12."
 
     budget_period = f"{year}-{month:02d}"
-
-    budgets_collection.update_one(
+    budget_filter = _apply_user_scope(
         {
             "category": _case_insensitive_exact(category),
-            "period": budget_period
+            "period": budget_period,
         },
-        {
-            "$set": {
-                "category": category,
-                "period": budget_period,
-                "amount": amount
-            }
-        },
+        user_id,
+    )
+    budget_set = {
+        "category": category,
+        "period": budget_period,
+        "amount": amount,
+    }
+    if user_id.strip():
+        budget_set["user_id"] = user_id.strip()
+
+    budgets_collection.update_one(
+        budget_filter,
+        {"$set": budget_set},
         upsert=True
     )
 
@@ -311,6 +336,7 @@ def update_monthly_budget(
     amount: float,
     year: int,
     month: int,
+    user_id: str = "",
 ) -> str:
     """Update an existing monthly budget's category or amount."""
 
@@ -332,10 +358,13 @@ def update_monthly_budget(
     budget_period = f"{year}-{month:02d}"
 
     existing = budgets_collection.find_one(
-        {
-            "category": _case_insensitive_exact(original_category),
-            "period": budget_period,
-        },
+        _apply_user_scope(
+            {
+                "category": _case_insensitive_exact(original_category),
+                "period": budget_period,
+            },
+            user_id,
+        ),
         {"_id": 1},
     )
     if not existing:
@@ -343,10 +372,13 @@ def update_monthly_budget(
 
     if original_category.lower() != category.lower():
         conflict = budgets_collection.find_one(
-            {
-                "category": _case_insensitive_exact(category),
-                "period": budget_period,
-            },
+            _apply_user_scope(
+                {
+                    "category": _case_insensitive_exact(category),
+                    "period": budget_period,
+                },
+                user_id,
+            ),
             {"_id": 1},
         )
         if conflict:
@@ -374,7 +406,8 @@ def update_monthly_budget(
 def get_monthly_budget(
     category: str,
     year: int,
-    month: int
+    month: int,
+    user_id: str = "",
 ) -> str:
     """Get the saved monthly budget for a category."""
 
@@ -392,10 +425,13 @@ def get_monthly_budget(
     budget_period = f"{year}-{month:02d}"
 
     budget = budgets_collection.find_one(
-        {
-            "category": _case_insensitive_exact(category),
-            "period": budget_period,
-        },
+        _apply_user_scope(
+            {
+                "category": _case_insensitive_exact(category),
+                "period": budget_period,
+            },
+            user_id,
+        ),
         {"category": 1, "period": 1, "amount": 1},
     )
 
@@ -418,7 +454,8 @@ def get_monthly_budget(
 def check_budget_status(
     category: str,
     year: int,
-    month: int
+    month: int,
+    user_id: str = "",
 ) -> str:
     """Compare monthly category spending against its budget and generate alerts."""
 
@@ -436,10 +473,13 @@ def check_budget_status(
     period = f"{year}-{month:02d}"
 
     budget = budgets_collection.find_one(
-        {
-            "category": _case_insensitive_exact(category),
-            "period": period,
-        },
+        _apply_user_scope(
+            {
+                "category": _case_insensitive_exact(category),
+                "period": period,
+            },
+            user_id,
+        ),
         {"amount": 1},
     )
 
@@ -448,10 +488,13 @@ def check_budget_status(
 
     agg_result = list(expenses_collection.aggregate([
         {
-            "$match": {
-                "category": _case_insensitive_exact(category),
-                "date": {"$regex": f"^{period}"},
-            }
+            "$match": _apply_user_scope(
+                {
+                    "category": _case_insensitive_exact(category),
+                    "date": {"$regex": f"^{period}"},
+                },
+                user_id,
+            )
         },
         {
             "$group": {
@@ -495,7 +538,11 @@ def check_budget_status(
 
 
 @mcp.tool()
-def get_all_budgets(year: int = 0, month: int = 0) -> str:
+def get_all_budgets(
+    year: int = 0,
+    month: int = 0,
+    user_id: str = "",
+) -> str:
     """List all saved budgets, optionally filtered by year and month."""
 
     if year != 0 and (year < 2000 or year > 2100):
@@ -504,7 +551,7 @@ def get_all_budgets(year: int = 0, month: int = 0) -> str:
     if month != 0 and (month < 1 or month > 12):
         return "Error: Month must be between 1 and 12."
 
-    filters = {}
+    filters = _apply_user_scope({}, user_id)
 
     if year != 0 and month != 0:
         filters["period"] = f"{year}-{month:02d}"
@@ -540,7 +587,11 @@ def get_all_budgets(year: int = 0, month: int = 0) -> str:
 
 
 @mcp.tool()
-def get_monthly_budget_report(year: int, month: int) -> str:
+def get_monthly_budget_report(
+    year: int,
+    month: int,
+    user_id: str = "",
+) -> str:
     """Compare all saved category budgets with monthly spending."""
 
     if year < 2000 or year > 2100:
@@ -552,7 +603,10 @@ def get_monthly_budget_report(year: int, month: int) -> str:
     period = f"{year}-{month:02d}"
 
     budgets = list(
-        budgets_collection.find({"period": period}, {"category": 1, "amount": 1})
+        budgets_collection.find(
+            _apply_user_scope({"period": period}, user_id),
+            {"category": 1, "amount": 1},
+        )
     )
 
     if not budgets:
@@ -560,7 +614,7 @@ def get_monthly_budget_report(year: int, month: int) -> str:
 
     # Aggregate all category totals for the month in a single DB query (avoids N+1)
     spending_rows = expenses_collection.aggregate([
-        {"$match": {"date": {"$regex": f"^{period}"}}},
+        {"$match": _apply_user_scope({"date": {"$regex": f"^{period}"}}, user_id)},
         {
             "$group": {
                 "_id": {"$toLower": "$category"},
@@ -610,7 +664,8 @@ def get_monthly_budget_report(year: int, month: int) -> str:
 def get_highest_expense(
     category: str = "",
     year: int = 0,
-    month: int = 0
+    month: int = 0,
+    user_id: str = "",
 ) -> str:
     """Find the highest expense, optionally filtered by category and month."""
 
@@ -623,7 +678,7 @@ def get_highest_expense(
     if month != 0 and year == 0:
         return "Error: Provide a year when specifying a month."
 
-    filters = {}
+    filters = _apply_user_scope({}, user_id)
 
     if category.strip():
         filters["category"] = _case_insensitive_exact(category.strip())
@@ -662,7 +717,8 @@ def compare_monthly_spending(
     month1: int,
     year2: int,
     month2: int,
-    category: str = ""
+    category: str = "",
+    user_id: str = "",
 ) -> str:
     """Compare spending between two months, optionally by category."""
 
@@ -675,9 +731,10 @@ def compare_monthly_spending(
     def get_total(year: int, month: int) -> float:
         period = f"{year}-{month:02d}"
 
-        filters = {
-            "date": {"$regex": f"^{period}"}
-        }
+        filters = _apply_user_scope(
+            {"date": {"$regex": f"^{period}"}},
+            user_id,
+        )
 
         if category.strip():
             filters["category"] = _case_insensitive_exact(category.strip())
@@ -726,7 +783,11 @@ def compare_monthly_spending(
 
 
 @mcp.tool()
-def get_expense_insights(year: int, month: int) -> str:
+def get_expense_insights(
+    year: int,
+    month: int,
+    user_id: str = "",
+) -> str:
     """Retrieve expense statistics for AI-powered financial insights."""
 
     if not (2000 <= year <= 2100):
@@ -739,9 +800,10 @@ def get_expense_insights(year: int, month: int) -> str:
 
     result = list(expenses_collection.aggregate([
         {
-            "$match": {
-                "date": {"$regex": f"^{period}"}
-            }
+            "$match": _apply_user_scope(
+                {"date": {"$regex": f"^{period}"}},
+                user_id,
+            )
         },
         {
             "$group": {

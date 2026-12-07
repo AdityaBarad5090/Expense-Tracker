@@ -68,10 +68,17 @@ class TTLCache:
             while len(self._store) > self._max_size:
                 self._store.popitem(last=False)
 
-    def invalidate_namespaces(self, *namespaces: str) -> None:
+    def invalidate_namespaces(
+        self,
+        *namespaces: str,
+        user_id: str | None = None,
+    ) -> None:
         ns_set = set(namespaces)
         with self._lock:
-            keys_to_delete = [k for k in self._store if k and k[0] in ns_set]
+            keys_to_delete = [
+                k for k in self._store
+                if k and k[0] in ns_set and (user_id is None or (len(k) > 1 and k[1] == user_id))
+            ]
             for k in keys_to_delete:
                 del self._store[k]
 
@@ -88,11 +95,17 @@ def clear_response_cache() -> None:
     _cache.clear()
 
 
-def _invalidate_for_tool(tool_name: str) -> None:
+def _invalidate_for_tool(tool_name: str, user_id: str | None = None) -> None:
     if tool_name in {"add_expense", "delete_expense", "update_expense"}:
-        _cache.invalidate_namespaces("expenses", "spending", "budget_status", "ask")
+        _cache.invalidate_namespaces(
+            "expenses", "spending", "budget_status", "ask",
+            user_id=user_id,
+        )
     elif tool_name in {"set_monthly_budget", "update_monthly_budget"}:
-        _cache.invalidate_namespaces("budgets", "budget_status", "ask")
+        _cache.invalidate_namespaces(
+            "budgets", "budget_status", "ask",
+            user_id=user_id,
+        )
 
 
 # Persistent MCP worker state (runs stdio_client in a single dedicated task so
@@ -105,12 +118,26 @@ _mcp_startup_lock: asyncio.Lock | None = None
 _mcp_loop: asyncio.AbstractEventLoop | None = None
 
 
+def _sanitize_tool_schema(schema: dict | None) -> dict | None:
+    """Remove internal user_id parameter from MCP schema exposed to Gemini."""
+    if not isinstance(schema, dict):
+        return schema
+    cleaned = dict(schema)
+    props = cleaned.get("properties")
+    if isinstance(props, dict) and "user_id" in props:
+        cleaned["properties"] = {k: v for k, v in props.items() if k != "user_id"}
+    required = cleaned.get("required")
+    if isinstance(required, list) and "user_id" in required:
+        cleaned["required"] = [r for r in required if r != "user_id"]
+    return cleaned
+
+
 def _build_tool_config(mcp_tools) -> types.GenerateContentConfig:
     declarations = [
         types.FunctionDeclaration(
             name=tool.name,
             description=tool.description or "",
-            parameters_json_schema=tool.inputSchema,
+            parameters_json_schema=_sanitize_tool_schema(tool.inputSchema),
         )
         for tool in mcp_tools.tools
     ]
@@ -290,10 +317,11 @@ async def _generate_with_fallback(
 async def ask_expense_assistant(
     question: str,
     history: list[Any] | None = None,
+    user_id: str = "",
 ):
     recent_history = list(history or [])[-10:]
     use_cache = len(recent_history) == 0
-    cache_key = ("ask", question.strip())
+    cache_key = ("ask", user_id, question.strip())
 
     if use_cache:
         hit, cached = _cache.get(cache_key)
@@ -359,14 +387,18 @@ async def ask_expense_assistant(
             return answer
 
         for call in function_calls:
+            tool_args = dict(call.args or {})
+            if user_id:
+                tool_args["user_id"] = user_id
+
             result = await _call_persistent_mcp_tool(
                 call.name,
-                arguments=dict(call.args or {}),
+                arguments=tool_args,
             )
 
             if call.name in MUTATING_TOOLS:
                 mutated = True
-                _invalidate_for_tool(call.name)
+                _invalidate_for_tool(call.name, user_id=user_id)
 
             result_text = "\n".join(
                 item.text
@@ -407,7 +439,8 @@ async def add_expense_to_database(
     title: str,
     amount: float,
     category: str,
-    date: str = ""
+    date: str = "",
+    user_id: str = "",
 ):
     result_text = await asyncio.to_thread(
         _run_direct_tool,
@@ -416,16 +449,17 @@ async def add_expense_to_database(
         amount=amount,
         category=category,
         date=date,
+        user_id=user_id,
     )
 
     if not result_text.startswith("Error:"):
-        _invalidate_for_tool("add_expense")
+        _invalidate_for_tool("add_expense", user_id=user_id)
 
     return result_text
 
 
-async def get_expenses_from_database():
-    cache_key = ("expenses", "all")
+async def get_expenses_from_database(user_id: str = ""):
+    cache_key = ("expenses", user_id, "all")
     hit, cached = _cache.get(cache_key)
     if hit:
         return cached
@@ -433,6 +467,7 @@ async def get_expenses_from_database():
     result_text = await asyncio.to_thread(
         _run_direct_tool,
         mcp_tools_module.get_expenses,
+        user_id=user_id,
     )
 
     if not result_text.startswith("Error:"):
@@ -441,24 +476,26 @@ async def get_expenses_from_database():
     return result_text
 
 
-async def delete_expense_from_database(expense_id: str):
+async def delete_expense_from_database(expense_id: str, user_id: str = ""):
     result_text = await asyncio.to_thread(
         _run_direct_tool,
         mcp_tools_module.delete_expense,
         expense_id=expense_id,
+        user_id=user_id,
     )
 
     if result_text.startswith("Error:"):
         raise Exception(result_text)
 
-    _invalidate_for_tool("delete_expense")
+    _invalidate_for_tool("delete_expense", user_id=user_id)
     return result_text
 
 
 async def update_expense_in_database(
     expense_id: str,
     amount: float = 0,
-    category: str = ""
+    category: str = "",
+    user_id: str = "",
 ):
     result_text = await asyncio.to_thread(
         _run_direct_tool,
@@ -466,12 +503,13 @@ async def update_expense_in_database(
         expense_id=expense_id,
         amount=amount,
         category=category,
+        user_id=user_id,
     )
 
     if result_text.startswith("Error:"):
         raise Exception(result_text)
 
-    _invalidate_for_tool("update_expense")
+    _invalidate_for_tool("update_expense", user_id=user_id)
     return result_text
 
 
@@ -479,7 +517,8 @@ async def set_budget_in_database(
     category: str,
     amount: float,
     year: int,
-    month: int
+    month: int,
+    user_id: str = "",
 ):
     result_text = await asyncio.to_thread(
         _run_direct_tool,
@@ -488,12 +527,13 @@ async def set_budget_in_database(
         amount=amount,
         year=year,
         month=month,
+        user_id=user_id,
     )
 
     if result_text.startswith("Error:"):
         raise Exception(result_text)
 
-    _invalidate_for_tool("set_monthly_budget")
+    _invalidate_for_tool("set_monthly_budget", user_id=user_id)
     return result_text
 
 
@@ -503,6 +543,7 @@ async def update_budget_in_database(
     amount: float,
     year: int,
     month: int,
+    user_id: str = "",
 ):
     result_text = await asyncio.to_thread(
         _run_direct_tool,
@@ -512,20 +553,22 @@ async def update_budget_in_database(
         amount=amount,
         year=year,
         month=month,
+        user_id=user_id,
     )
 
     if result_text.startswith("Error:"):
         raise Exception(result_text)
 
-    _invalidate_for_tool("update_monthly_budget")
+    _invalidate_for_tool("update_monthly_budget", user_id=user_id)
     return result_text
 
 
 async def get_budgets_from_database(
     year: int = 0,
-    month: int = 0
+    month: int = 0,
+    user_id: str = "",
 ):
-    cache_key = ("budgets", year, month)
+    cache_key = ("budgets", user_id, year, month)
     hit, cached = _cache.get(cache_key)
     if hit:
         return cached
@@ -535,6 +578,7 @@ async def get_budgets_from_database(
         mcp_tools_module.get_all_budgets,
         year=year,
         month=month,
+        user_id=user_id,
     )
 
     if result_text.startswith("Error:"):
@@ -546,9 +590,10 @@ async def get_budgets_from_database(
 
 async def get_category_spending_from_database(
     start_date: str,
-    end_date: str
+    end_date: str,
+    user_id: str = "",
 ):
-    cache_key = ("spending", start_date, end_date)
+    cache_key = ("spending", user_id, start_date, end_date)
     hit, cached = _cache.get(cache_key)
     if hit:
         return cached
@@ -558,6 +603,7 @@ async def get_category_spending_from_database(
         mcp_tools_module.get_category_wise_spending,
         start_date=start_date,
         end_date=end_date,
+        user_id=user_id,
     )
 
     if result_text.startswith("Error:"):
@@ -570,9 +616,10 @@ async def get_category_spending_from_database(
 async def check_budget_status_from_database(
     category: str,
     year: int,
-    month: int
+    month: int,
+    user_id: str = "",
 ):
-    cache_key = ("budget_status", category.strip().lower(), year, month)
+    cache_key = ("budget_status", user_id, category.strip().lower(), year, month)
     hit, cached = _cache.get(cache_key)
     if hit:
         return cached
@@ -583,6 +630,7 @@ async def check_budget_status_from_database(
         category=category,
         year=year,
         month=month,
+        user_id=user_id,
     )
 
     if result_text.startswith("Error:"):

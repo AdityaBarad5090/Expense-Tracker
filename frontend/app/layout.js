@@ -1,7 +1,7 @@
 
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import Sidebar from "./components/Sidebar.js";
+import AppShell from "./components/AppShell.js";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -40,11 +40,7 @@ export default function RootLayout({ children }) {
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-full bg-gray-100 dark:bg-slate-900">
-        <Sidebar />
-
-        <main className="min-h-screen md:ml-64">
-          {children}
-        </main>
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

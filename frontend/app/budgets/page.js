@@ -4,6 +4,7 @@
 import { useState, useEffect, useMemo } from "react";
 import DataTable from "../components/DataTable";
 import CategorySelect from "../components/CategorySelect";
+import { authFetch } from "../lib/auth";
 
 export default function Budgets() {
   const today = new Date();
@@ -26,11 +27,15 @@ export default function Budgets() {
       const endDate = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
 
       const [budgetResponse, spendingResponse] = await Promise.all([
-        fetch(`http://127.0.0.1:8000/budgets?year=${year}&month=${month}`),
-        fetch(
-          `http://127.0.0.1:8000/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
+        authFetch(`/budgets?year=${year}&month=${month}`),
+        authFetch(
+          `/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
         ),
       ]);
+
+      if (budgetResponse.status === 401 || spendingResponse.status === 401) {
+        return;
+      }
 
       const [budgetData, spendingData] = await Promise.all([
         budgetResponse.json(),
@@ -94,8 +99,8 @@ export default function Budgets() {
       const budgetsWithStatus = await Promise.all(
         parsedBudgets.map(async (budget) => {
           try {
-            const response = await fetch(
-              `http://127.0.0.1:8000/budgets/status?category=${encodeURIComponent(
+            const response = await authFetch(
+              `/budgets/status?category=${encodeURIComponent(
                 budget.category
               )}&year=${year}&month=${month}`
             );
@@ -159,7 +164,7 @@ export default function Budgets() {
     try {
       const isEditing = editingCategory !== null;
 
-      const response = await fetch("http://127.0.0.1:8000/budgets", {
+      const response = await authFetch("/budgets", {
         method: isEditing ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",

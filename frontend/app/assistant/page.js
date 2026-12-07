@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { authFetch, getUserStorageKey } from "../lib/auth";
 
 const CHAT_STORAGE_KEY = "expenseai_chat_history";
 const CHAT_EVENT = "expenseai-chat-change";
@@ -12,6 +13,7 @@ const INITIAL_MESSAGES = [
   },
 ];
 
+let cachedKey = null;
 let cachedRaw = null;
 let cachedMessages = INITIAL_MESSAGES;
 
@@ -28,17 +30,20 @@ function subscribeChat(callback) {
 function getChatSnapshot() {
   if (typeof window === "undefined") return INITIAL_MESSAGES;
   try {
-    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+    const key = getUserStorageKey(CHAT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) {
+      cachedKey = key;
       cachedRaw = null;
       cachedMessages = INITIAL_MESSAGES;
       return INITIAL_MESSAGES;
     }
-    if (raw === cachedRaw) {
+    if (key === cachedKey && raw === cachedRaw) {
       return cachedMessages;
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
+      cachedKey = key;
       cachedRaw = raw;
       cachedMessages = parsed;
       return cachedMessages;
@@ -56,10 +61,12 @@ function getServerChatSnapshot() {
 function writeChatMessages(nextMessages) {
   if (typeof window === "undefined") return;
   try {
+    const key = getUserStorageKey(CHAT_STORAGE_KEY);
     const serialized = JSON.stringify(nextMessages);
+    cachedKey = key;
     cachedRaw = serialized;
     cachedMessages = nextMessages;
-    window.localStorage.setItem(CHAT_STORAGE_KEY, serialized);
+    window.localStorage.setItem(key, serialized);
     window.dispatchEvent(new Event(CHAT_EVENT));
   } catch {
     // Ignore storage quota errors
@@ -103,7 +110,7 @@ export default function Assistant() {
     setLoading(true);
 
     try {
-      const response = await fetch("http://127.0.0.1:8000/ask", {
+      const response = await authFetch("/ask", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -113,6 +120,7 @@ export default function Assistant() {
           history: historyToSend,
         }),
       });
+      if (response.status === 401) return;
 
       if (!response.ok) {
         throw new Error("Failed to get AI response");

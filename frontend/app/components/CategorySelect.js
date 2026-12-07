@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { getUserStorageKey } from "../lib/auth";
 
 const STORAGE_KEY = "expenseai_custom_categories";
 
@@ -16,7 +17,7 @@ export const DEFAULT_CATEGORIES = [
 function loadStoredCategories() {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(getUserStorageKey(STORAGE_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed)
@@ -30,7 +31,10 @@ function loadStoredCategories() {
 function saveStoredCategories(categories) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(categories));
+    window.localStorage.setItem(
+      getUserStorageKey(STORAGE_KEY),
+      JSON.stringify(categories)
+    );
   } catch {
     // Ignore storage quota errors
   }

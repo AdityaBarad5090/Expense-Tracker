@@ -4,11 +4,13 @@ from contextlib import asynccontextmanager
 import time
 from typing import Literal
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from auth import authenticate_user, get_current_user, register_user
 from database import client as mongo_client, warm_up_database
 from mcp_service import (
     ask_expense_assistant,
@@ -82,6 +84,17 @@ async def add_process_time_header(request: Request, call_next):
     return response
 
 
+class RegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     text: str
@@ -99,12 +112,63 @@ def home():
     }
 
 
+@app.post("/auth/register")
+async def register(request: RegisterRequest):
+    try:
+        result = await asyncio.to_thread(
+            register_user,
+            request.name,
+            request.email,
+            request.password,
+        )
+        return {
+            "success": True,
+            **result,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.post("/auth/login")
+async def login(request: LoginRequest):
+    try:
+        result = await asyncio.to_thread(
+            authenticate_user,
+            request.email,
+            request.password,
+        )
+        return {
+            "success": True,
+            **result,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=401,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.get("/auth/me")
+async def get_me(current_user: dict = Depends(get_current_user)):
+    return {
+        "success": True,
+        "user": current_user,
+    }
+
+
 @app.post("/ask")
-async def ask(request: QuestionRequest):
+async def ask(
+    request: QuestionRequest,
+    current_user: dict = Depends(get_current_user),
+):
     try:
         answer = await ask_expense_assistant(
             request.question,
             history=request.history,
+            user_id=current_user["id"],
         )
         return {
             "question": request.question,
@@ -127,7 +191,10 @@ class CategorySuggestRequest(BaseModel):
 
 
 @app.post("/expenses/suggest-category")
-async def suggest_category(request: CategorySuggestRequest):
+async def suggest_category(
+    request: CategorySuggestRequest,
+    current_user: dict = Depends(get_current_user),
+):
     try:
         suggested = await suggest_expense_category(
             title=request.title,
@@ -145,7 +212,10 @@ async def suggest_category(request: CategorySuggestRequest):
 
 
 @app.post("/expenses")
-async def create_expense(request: dict):
+async def create_expense(
+    request: dict,
+    current_user: dict = Depends(get_current_user),
+):
 
     try:
         result = await add_expense_to_database(
@@ -153,6 +223,7 @@ async def create_expense(request: dict):
             amount=float(request.get("amount")),
             category=request.get("category"),
             date=request.get("date", ""),
+            user_id=current_user["id"],
         )
 
         return {
@@ -167,10 +238,10 @@ async def create_expense(request: dict):
         }
 
 @app.get("/expenses")
-async def fetch_expenses():
+async def fetch_expenses(current_user: dict = Depends(get_current_user)):
 
     try:
-        result = await get_expenses_from_database()
+        result = await get_expenses_from_database(user_id=current_user["id"])
 
         return {
             "success": True,
@@ -185,10 +256,16 @@ async def fetch_expenses():
 
 
 @app.delete("/expenses/{expense_id}")
-async def remove_expense(expense_id: str):
+async def remove_expense(
+    expense_id: str,
+    current_user: dict = Depends(get_current_user),
+):
 
     try:
-        result = await delete_expense_from_database(expense_id)
+        result = await delete_expense_from_database(
+            expense_id,
+            user_id=current_user["id"],
+        )
 
         return {
             "success": True,
@@ -210,13 +287,15 @@ class UpdateExpenseRequest(BaseModel):
 @app.put("/expenses/{expense_id}")
 async def update_expense(
     expense_id: str,
-    request: UpdateExpenseRequest
+    request: UpdateExpenseRequest,
+    current_user: dict = Depends(get_current_user),
 ):
     try:
         result = await update_expense_in_database(
             expense_id=expense_id,
             amount=request.amount,
-            category=request.category
+            category=request.category,
+            user_id=current_user["id"],
         )
 
         return {
@@ -247,13 +326,17 @@ class UpdateBudgetRequest(BaseModel):
 
 
 @app.post("/budgets")
-async def create_budget(request: BudgetRequest):
+async def create_budget(
+    request: BudgetRequest,
+    current_user: dict = Depends(get_current_user),
+):
     try:
         result = await set_budget_in_database(
             category=request.category,
             amount=request.amount,
             year=request.year,
-            month=request.month
+            month=request.month,
+            user_id=current_user["id"],
         )
 
         return {
@@ -269,7 +352,10 @@ async def create_budget(request: BudgetRequest):
 
 
 @app.put("/budgets")
-async def update_budget(request: UpdateBudgetRequest):
+async def update_budget(
+    request: UpdateBudgetRequest,
+    current_user: dict = Depends(get_current_user),
+):
     try:
         result = await update_budget_in_database(
             original_category=request.original_category,
@@ -277,6 +363,7 @@ async def update_budget(request: UpdateBudgetRequest):
             amount=request.amount,
             year=request.year,
             month=request.month,
+            user_id=current_user["id"],
         )
 
         return {
@@ -292,11 +379,16 @@ async def update_budget(request: UpdateBudgetRequest):
 
 
 @app.get("/budgets")
-async def get_budgets(year: int = 0, month: int = 0):
+async def get_budgets(
+    year: int = 0,
+    month: int = 0,
+    current_user: dict = Depends(get_current_user),
+):
     try:
         result = await get_budgets_from_database(
             year=year,
-            month=month
+            month=month,
+            user_id=current_user["id"],
         )
 
         return {
@@ -314,12 +406,14 @@ async def get_budgets(year: int = 0, month: int = 0):
 @app.get("/expenses/category-spending")
 async def get_category_spending(
     start_date: str,
-    end_date: str
+    end_date: str,
+    current_user: dict = Depends(get_current_user),
 ):
     try:
         result = await get_category_spending_from_database(
             start_date=start_date,
-            end_date=end_date
+            end_date=end_date,
+            user_id=current_user["id"],
         )
 
         return {
@@ -339,13 +433,15 @@ async def get_category_spending(
 async def check_budget_status(
     category: str,
     year: int,
-    month: int
+    month: int,
+    current_user: dict = Depends(get_current_user),
 ):
     try:
         result = await check_budget_status_from_database(
             category=category,
             year=year,
-            month=month
+            month=month,
+            user_id=current_user["id"],
         )
 
         return {

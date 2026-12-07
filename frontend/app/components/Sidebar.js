@@ -2,7 +2,13 @@
 
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  clearAuth,
+  getServerUserSnapshot,
+  getUserSnapshot,
+  subscribeAuth,
+} from "../lib/auth";
 
 const THEME_STORAGE_KEY = "expenseai_theme";
 const THEME_EVENT = "expenseai-theme-change";
@@ -37,10 +43,16 @@ function getServerThemeSnapshot() {
 export default function Sidebar() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname();
+  const router = useRouter();
   const theme = useSyncExternalStore(
     subscribeTheme,
     getThemeSnapshot,
     getServerThemeSnapshot
+  );
+  const user = useSyncExternalStore(
+    subscribeAuth,
+    getUserSnapshot,
+    getServerUserSnapshot
   );
   const isDark = theme === "dark";
 
@@ -53,6 +65,12 @@ export default function Sidebar() {
       // Ignore storage errors
     }
     window.dispatchEvent(new Event(THEME_EVENT));
+  };
+
+  const handleLogout = () => {
+    setIsOpen(false);
+    clearAuth();
+    router.replace("/login");
   };
 
   const activeItem =
@@ -152,8 +170,25 @@ export default function Sidebar() {
           })}
         </nav>
 
-        {/* Dark / Light Mode Toggle */}
-        <div className="mt-auto border-t border-slate-800 pt-4">
+        {/* User Profile, Logout & Dark Mode Toggle */}
+        <div className="mt-auto space-y-3 border-t border-slate-800 pt-4">
+          {user && (
+            <div className="rounded-lg bg-slate-800/60 px-3 py-2.5">
+              <p className="truncate text-sm font-semibold text-white">
+                {user.name}
+              </p>
+              <p className="truncate text-xs text-gray-400">{user.email}</p>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="mt-2.5 w-full rounded-md bg-red-600/90 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-red-600"
+              >
+                Logout
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={toggleTheme}

@@ -5,6 +5,7 @@ import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import DataTable from "./components/DataTable";
 import DashboardNotifications from "./components/DashboardNotifications";
+import { authFetch } from "./lib/auth";
 import {
   LineChart,
   Line,
@@ -67,12 +68,20 @@ export default function Home() {
       // Fetch expenses, monthly budgets, and category spending concurrently
       const [expenseResponse, budgetResponse, spendingResponse] =
         await Promise.all([
-          fetch("http://127.0.0.1:8000/expenses"),
-          fetch(`http://127.0.0.1:8000/budgets?year=${year}&month=${month}`),
-          fetch(
-            `http://127.0.0.1:8000/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
+          authFetch("/expenses"),
+          authFetch(`/budgets?year=${year}&month=${month}`),
+          authFetch(
+            `/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
           ),
         ]);
+
+      if (
+        expenseResponse.status === 401 ||
+        budgetResponse.status === 401 ||
+        spendingResponse.status === 401
+      ) {
+        return;
+      }
 
       const [expenseData, budgetData, spendingData] = await Promise.all([
         expenseResponse.json(),

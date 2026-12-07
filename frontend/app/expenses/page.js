@@ -4,6 +4,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import DataTable from "../components/DataTable";
 import CategorySelect, { DEFAULT_CATEGORIES } from "../components/CategorySelect";
+import { authFetch } from "../lib/auth";
 
 export default function Expenses() {
   const [title, setTitle] = useState("");
@@ -26,7 +27,8 @@ export default function Expenses() {
 
   const fetchExpenses = async () => {
     try {
-      const response = await fetch("http://127.0.0.1:8000/expenses");
+      const response = await authFetch("/expenses");
+      if (response.status === 401) return;
       const data = await response.json();
 
       if (!response.ok || !data.success) {
@@ -89,12 +91,13 @@ export default function Expenses() {
     }
 
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/expenses/${expenseId}`,
+      const response = await authFetch(
+        `/expenses/${expenseId}`,
         {
           method: "DELETE",
         }
       );
+      if (response.status === 401) return;
 
       const data = await response.json();
 
@@ -125,10 +128,10 @@ export default function Expenses() {
     try {
       const isEditing = editingId !== null;
 
-      const response = await fetch(
+      const response = await authFetch(
         isEditing
-          ? `http://127.0.0.1:8000/expenses/${editingId}`
-          : "http://127.0.0.1:8000/expenses",
+          ? `/expenses/${editingId}`
+          : "/expenses",
         {
           method: isEditing ? "PUT" : "POST",
           headers: {
@@ -141,6 +144,7 @@ export default function Expenses() {
           }),
         }
       );
+      if (response.status === 401) return;
 
       const data = await response.json();
 
@@ -153,10 +157,10 @@ export default function Expenses() {
           previous.map((expense) =>
             expense._id === editingId
               ? {
-                  ...expense,
-                  amount: Number(amount),
-                  category,
-                }
+                ...expense,
+                amount: Number(amount),
+                category,
+              }
               : expense
           )
         );
@@ -187,8 +191,8 @@ export default function Expenses() {
 
     setSuggestingCategory(true);
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/expenses/suggest-category",
+      const response = await authFetch(
+        "/expenses/suggest-category",
         {
           method: "POST",
           headers: {
@@ -201,6 +205,7 @@ export default function Expenses() {
           signal,
         }
       );
+      if (response.status === 401) return;
 
       const data = await response.json();
       if (response.ok && data.success && data.category) {
@@ -430,8 +435,8 @@ export default function Expenses() {
                   {loading
                     ? "Please wait..."
                     : editingId
-                    ? "Update Expense"
-                    : "Add Expense"}
+                      ? "Update Expense"
+                      : "Add Expense"}
                 </button>
 
                 <button
