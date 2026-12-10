@@ -12,7 +12,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 from pymongo.errors import DuplicateKeyError
 
-from database import ensure_indexes, users_collection
+from database import (
+    budgets_collection,
+    ensure_indexes,
+    expenses_collection,
+    users_collection,
+)
 
 load_dotenv()
 
@@ -185,3 +190,132 @@ def get_current_user(
         "name": user["name"],
         "email": user["email"],
     }
+
+
+def get_user_profile_summary(user_id: str) -> dict:
+    """Return user details and account activity summary stats for a user."""
+    ensure_indexes()
+
+    try:
+        object_id = ObjectId(user_id)
+    except (InvalidId, TypeError):
+        raise ValueError("Invalid user ID.")
+
+    user = users_collection.find_one(
+        {"_id": object_id},
+        {"name": 1, "email": 1, "created_at": 1},
+    )
+    if not user:
+        raise ValueError("User account not found.")
+
+    expense_stats = list(expenses_collection.aggregate([
+        {"$match": {"user_id": user_id}},
+        {
+            "$group": {
+                "_id": None,
+                "count": {"$sum": 1},
+                "total": {"$sum": "$amount"},
+                "latest_date": {"$max": "$date"},
+            }
+        },
+    ]))
+
+    stat_row = expense_stats[0] if expense_stats else {}
+    budgets_count = budgets_collection.count_documents({"user_id": user_id})
+
+    created_at = user.get("created_at")
+    created_at_str = (
+        created_at.strftime("%Y-%m-%d")
+        if hasattr(created_at, "strftime")
+        else ""
+    )
+
+    return {
+        "user": {
+            "id": user_id,
+            "name": user["name"],
+            "email": user["email"],
+            "created_at": created_at_str,
+        },
+        "stats": {
+            "total_expenses_count": int(stat_row.get("count", 0)),
+            "total_expenses_amount": float(stat_row.get("total", 0.0)),
+            "total_budgets_count": int(budgets_count),
+            "latest_expense_date": stat_row.get("latest_date") or "N/A",
+        },
+    }
+
+
+def update_user_profile(user_id: str, name: str) -> dict:
+    """Update a user's display name and return a refreshed JWT token."""
+    ensure_indexes()
+
+    clean_name = name.strip()
+    if len(clean_name) < 2:
+        raise ValueError("Name must be at least 2 characters.")
+
+    try:
+        object_id = ObjectId(user_id)
+    except (InvalidId, TypeError):
+        raise ValueError("Invalid user ID.")
+
+    user = users_collection.find_one(
+        {"_id": object_id},
+        {"email": 1},
+    )
+    if not user:
+        raise ValueError("User account not found.")
+
+    users_collection.update_one(
+        {"_id": object_id},
+        {"$set": {"name": clean_name}},
+    )
+
+    token = create_access_token(user_id, user["email"], clean_name)
+
+    return {
+        "token": token,
+        "user": {
+            "id": user_id,
+            "name": clean_name,
+            "email": user["email"],
+        },
+    }
+
+
+def change_user_password(
+    user_id: str,
+    current_password: str,
+    new_password: str,
+) -> None:
+    """Verify current password and update the stored scrypt password hash."""
+    ensure_indexes()
+
+    if not current_password or not new_password:
+        raise ValueError("Current and new passwords are required.")
+
+    if len(new_password) < 6:
+        raise ValueError("New password must be at least 6 characters.")
+
+    if current_password == new_password:
+        raise ValueError("New password must be different from current password.")
+
+    try:
+        object_id = ObjectId(user_id)
+    except (InvalidId, TypeError):
+        raise ValueError("Invalid user ID.")
+
+    user = users_collection.find_one(
+        {"_id": object_id},
+        {"password_hash": 1},
+    )
+    if not user:
+        raise ValueError("User account not found.")
+
+    if not verify_password(current_password, user.get("password_hash", "")):
+        raise ValueError("Current password is incorrect.")
+
+    users_collection.update_one(
+        {"_id": object_id},
+        {"$set": {"password_hash": hash_password(new_password)}},
+    )

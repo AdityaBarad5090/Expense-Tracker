@@ -10,7 +10,14 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from auth import authenticate_user, get_current_user, register_user
+from auth import (
+    authenticate_user,
+    change_user_password,
+    get_current_user,
+    get_user_profile_summary,
+    register_user,
+    update_user_profile,
+)
 from database import client as mongo_client, warm_up_database
 from mcp_service import (
     ask_expense_assistant,
@@ -95,6 +102,15 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class UpdateProfileRequest(BaseModel):
+    name: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     text: str
@@ -157,6 +173,70 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         "success": True,
         "user": current_user,
     }
+
+
+@app.get("/auth/profile")
+async def get_profile(current_user: dict = Depends(get_current_user)):
+    try:
+        summary = await asyncio.to_thread(
+            get_user_profile_summary,
+            current_user["id"],
+        )
+        return {
+            "success": True,
+            **summary,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.put("/auth/profile")
+async def update_profile(
+    request: UpdateProfileRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        result = await asyncio.to_thread(
+            update_user_profile,
+            current_user["id"],
+            request.name,
+        )
+        return {
+            "success": True,
+            "message": "Profile updated successfully.",
+            **result,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.put("/auth/password")
+async def change_password(
+    request: ChangePasswordRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        await asyncio.to_thread(
+            change_user_password,
+            current_user["id"],
+            request.current_password,
+            request.new_password,
+        )
+        return {
+            "success": True,
+            "message": "Password changed successfully.",
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
 
 
 @app.post("/ask")

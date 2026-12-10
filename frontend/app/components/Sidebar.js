@@ -19,6 +19,7 @@ const menuItems = [
   { name: "Budgets", path: "/budgets", icon: "🎯" },
   { name: "Reports", path: "/reports", icon: "📈" },
   { name: "AI Assistant", path: "/assistant", icon: "🤖" },
+  { name: "Profile", path: "/profile", icon: "👤" },
 ];
 
 function subscribeTheme(callback) {
@@ -174,10 +175,16 @@ export default function Sidebar() {
         <div className="mt-auto space-y-3 border-t border-slate-800 pt-4">
           {user && (
             <div className="rounded-lg bg-slate-800/60 px-3 py-2.5">
-              <p className="truncate text-sm font-semibold text-white">
-                {user.name}
-              </p>
-              <p className="truncate text-xs text-gray-400">{user.email}</p>
+              <Link
+                href="/profile"
+                onClick={() => setIsOpen(false)}
+                className="block rounded transition hover:opacity-80"
+              >
+                <p className="truncate text-sm font-semibold text-white">
+                  {user.name}
+                </p>
+                <p className="truncate text-xs text-gray-400">{user.email}</p>
+              </Link>
 
               <button
                 type="button"
