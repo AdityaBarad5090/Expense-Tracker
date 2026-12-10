@@ -4,9 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { API_BASE_URL, setAuth } from "../lib/auth";
+import { useToast } from "../components/ToastProvider";
 
 export default function RegisterPage() {
   const router = useRouter();
+  const toast = useToast();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,9 +36,12 @@ export default function RegisterPage() {
       }
 
       setAuth(data.token, data.user);
+      toast.success("Account created successfully!");
       router.replace("/");
     } catch (err) {
-      setError(err.message || "Failed to register.");
+      const msg = err.message || "Failed to register.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }

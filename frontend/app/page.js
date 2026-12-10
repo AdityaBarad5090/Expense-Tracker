@@ -1,11 +1,17 @@
 
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import DataTable from "./components/DataTable";
 import DashboardNotifications from "./components/DashboardNotifications";
 import { authFetch } from "./lib/auth";
+import {
+  formatMoney,
+  getCurrencySnapshot,
+  getServerCurrencySnapshot,
+  subscribeCurrency,
+} from "./lib/currency";
 import {
   LineChart,
   Line,
@@ -52,9 +58,14 @@ export default function Home() {
   const [spendingChange, setSpendingChange] = useState(0);
   const [monthlyTrends, setMonthlyTrends] = useState([]);
   const [categorySpending, setCategorySpending] = useState([]);
-  const [notifications, setNotifications] = useState([]);
+  const [monthlyBudgetsList, setMonthlyBudgetsList] = useState([]);
   const [dismissedIds, setDismissedIds] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(true);
+  const currencyCode = useSyncExternalStore(
+    subscribeCurrency,
+    getCurrencySnapshot,
+    getServerCurrencySnapshot
+  );
 
   const fetchDashboardData = async () => {
     try {
@@ -216,85 +227,7 @@ export default function Home() {
       });
 
       setCategorySpending(categoryData);
-
-      // Build Dashboard Notifications (over-budget, warnings, spending spike, unbudgeted categories)
-      const spendingMap = {};
-      categoryData.forEach((item) => {
-        spendingMap[item.name.toLowerCase()] = item.amount;
-      });
-
-      const budgetedKeys = new Set();
-      const generatedNotifications = [];
-
-      parsedBudgets.forEach((b) => {
-        const key = b.category.toLowerCase();
-        budgetedKeys.add(key);
-        const spent = spendingMap[key] || 0;
-        if (b.amount <= 0) return;
-
-        const pct = (spent / b.amount) * 100;
-        if (pct >= 100) {
-          generatedNotifications.push({
-            id: `over-${period}-${key}`,
-            type: "danger",
-            title: `Over Budget: ${b.category}`,
-            message: `Spent ₹${spent.toFixed(2)} of ₹${b.amount.toFixed(2)} (${pct.toFixed(0)}% used — ₹${(spent - b.amount).toFixed(2)} over).`,
-            actionLabel: "Adjust Budget",
-            actionHref: "/budgets",
-          });
-        } else if (pct >= 80) {
-          generatedNotifications.push({
-            id: `warn-${period}-${key}`,
-            type: "warning",
-            title: `Budget Warning: ${b.category}`,
-            message: `${pct.toFixed(0)}% of your ${b.category} budget used (₹${(b.amount - spent).toFixed(2)} remaining).`,
-            actionLabel: "View Budgets",
-            actionHref: "/budgets",
-          });
-        }
-      });
-
-      if (monthlyBudget > 0 && totalExpenses > monthlyBudget) {
-        generatedNotifications.push({
-          id: `overall-over-${period}`,
-          type: "danger",
-          title: "Total Monthly Budget Exceeded",
-          message: `Total spending (₹${totalExpenses.toFixed(2)}) exceeded your ₹${monthlyBudget.toFixed(2)} monthly budget by ₹${(totalExpenses - monthlyBudget).toFixed(2)}.`,
-          actionLabel: "View Reports",
-          actionHref: "/reports",
-        });
-      }
-
-      if (previousTotal > 0 && change >= 20) {
-        generatedNotifications.push({
-          id: `spike-${period}`,
-          type: "warning",
-          title: "Spending Spike Detected",
-          message: `Spending is up +${change.toFixed(1)}% compared to last month (₹${previousTotal.toFixed(2)}).`,
-          actionLabel: "View Reports",
-          actionHref: "/reports",
-        });
-      }
-
-      categoryData
-        .filter((item) => !budgetedKeys.has(item.name.toLowerCase()))
-        .slice(0, 2)
-        .forEach((item) => {
-          generatedNotifications.push({
-            id: `unbudgeted-${period}-${item.name.toLowerCase()}`,
-            type: "info",
-            title: `No Budget Set for ${item.name}`,
-            message: `₹${item.amount.toFixed(2)} spent across ${item.count} ${item.count === 1 ? "expense" : "expenses"} with no monthly limit.`,
-            actionLabel: "Set Budget",
-            actionHref: "/budgets",
-          });
-        });
-
-      const severityOrder = { danger: 0, warning: 1, info: 2 };
-      generatedNotifications.sort(
-        (a, b) => (severityOrder[a.type] ?? 9) - (severityOrder[b.type] ?? 9)
-      );
-      setNotifications(generatedNotifications);
+      setMonthlyBudgetsList(parsedBudgets);
 
       // Sort monthly expenses by date (newest first)
       const recentExpenses = [...monthlyExpenses].sort(
@@ -319,6 +252,93 @@ export default function Home() {
   useEffect(() => {
     fetchDashboardData();
   }, [month, year]);
+
+  const notifications = useMemo(() => {
+    const spendingMap = {};
+    categorySpending.forEach((item) => {
+      spendingMap[item.name.toLowerCase()] = item.amount;
+    });
+
+    const budgetedKeys = new Set();
+    const list = [];
+
+    monthlyBudgetsList.forEach((b) => {
+      const key = b.category.toLowerCase();
+      budgetedKeys.add(key);
+      const spent = spendingMap[key] || 0;
+      if (b.amount <= 0) return;
+
+      const pct = (spent / b.amount) * 100;
+      if (pct >= 100) {
+        list.push({
+          id: `over-${period}-${key}`,
+          type: "danger",
+          title: `Over Budget: ${b.category}`,
+          message: `Spent ${formatMoney(spent, currencyCode)} of ${formatMoney(b.amount, currencyCode)} (${pct.toFixed(0)}% used — ${formatMoney(spent - b.amount, currencyCode)} over).`,
+          actionLabel: "Adjust Budget",
+          actionHref: "/budgets",
+        });
+      } else if (pct >= 80) {
+        list.push({
+          id: `warn-${period}-${key}`,
+          type: "warning",
+          title: `Budget Warning: ${b.category}`,
+          message: `${pct.toFixed(0)}% of your ${b.category} budget used (${formatMoney(b.amount - spent, currencyCode)} remaining).`,
+          actionLabel: "View Budgets",
+          actionHref: "/budgets",
+        });
+      }
+    });
+
+    if (summary.monthlyBudget > 0 && summary.totalExpenses > summary.monthlyBudget) {
+      list.push({
+        id: `overall-over-${period}`,
+        type: "danger",
+        title: "Total Monthly Budget Exceeded",
+        message: `Total spending (${formatMoney(summary.totalExpenses, currencyCode)}) exceeded your ${formatMoney(summary.monthlyBudget, currencyCode)} monthly budget by ${formatMoney(summary.totalExpenses - summary.monthlyBudget, currencyCode)}.`,
+        actionLabel: "View Reports",
+        actionHref: "/reports",
+      });
+    }
+
+    if (previousMonthExpenses > 0 && spendingChange >= 20) {
+      list.push({
+        id: `spike-${period}`,
+        type: "warning",
+        title: "Spending Spike Detected",
+        message: `Spending is up +${spendingChange.toFixed(1)}% compared to last month (${formatMoney(previousMonthExpenses, currencyCode)}).`,
+        actionLabel: "View Reports",
+        actionHref: "/reports",
+      });
+    }
+
+    categorySpending
+      .filter((item) => !budgetedKeys.has(item.name.toLowerCase()))
+      .slice(0, 2)
+      .forEach((item) => {
+        list.push({
+          id: `unbudgeted-${period}-${item.name.toLowerCase()}`,
+          type: "info",
+          title: `No Budget Set for ${item.name}`,
+          message: `${formatMoney(item.amount, currencyCode)} spent across ${item.count} ${item.count === 1 ? "expense" : "expenses"} with no monthly limit.`,
+          actionLabel: "Set Budget",
+          actionHref: "/budgets",
+        });
+      });
+
+    const severityOrder = { danger: 0, warning: 1, info: 2 };
+    list.sort((a, b) => (severityOrder[a.type] ?? 9) - (severityOrder[b.type] ?? 9));
+    return list;
+  }, [
+    categorySpending,
+    monthlyBudgetsList,
+    period,
+    currencyCode,
+    summary.monthlyBudget,
+    summary.totalExpenses,
+    previousMonthExpenses,
+    spendingChange,
+  ]);
 
   const dashboardCategoryOptions = useMemo(() => {
     return Array.from(
@@ -353,7 +373,7 @@ export default function Home() {
       sortValue: (expense) => Number(expense.amount),
       render: (expense) => (
         <span className="font-medium text-gray-800">
-          ₹{Number(expense.amount).toFixed(2)}
+          {formatMoney(expense.amount, currencyCode)}
         </span>
       ),
     },
@@ -453,7 +473,7 @@ export default function Home() {
                 <p className="text-sm text-gray-500 sm:text-base">Total Expenses</p>
 
                 <h3 className="mt-2 text-2xl font-bold text-gray-800 sm:mt-3 sm:text-3xl">
-                  ₹{summary.totalExpenses.toFixed(2)}
+                  {formatMoney(summary.totalExpenses, currencyCode)}
                 </h3>
               </div>
 
@@ -461,7 +481,7 @@ export default function Home() {
                 <p className="text-sm text-gray-500 sm:text-base">Monthly Budget</p>
 
                 <h3 className="mt-2 text-2xl font-bold text-gray-800 sm:mt-3 sm:text-3xl">
-                  ₹{summary.monthlyBudget.toFixed(2)}
+                  {formatMoney(summary.monthlyBudget, currencyCode)}
                 </h3>
               </div>
 
@@ -474,7 +494,7 @@ export default function Home() {
                     : "text-green-600"
                     }`}
                 >
-                  ₹{summary.remainingBudget.toFixed(2)}
+                  {formatMoney(summary.remainingBudget, currencyCode)}
                 </h3>
               </div>
 
@@ -513,7 +533,7 @@ export default function Home() {
               </p>
 
               <p className="mt-1 text-sm text-gray-500">
-                Previous: ₹{previousMonthExpenses.toFixed(2)}
+                Previous: {formatMoney(previousMonthExpenses, currencyCode)}
               </p>
 
               <p className="mt-1 text-sm text-gray-500">
@@ -601,7 +621,7 @@ export default function Home() {
 
                         <Tooltip
                           formatter={(value) => [
-                            `₹${Number(value).toLocaleString("en-IN")}`,
+                            formatMoney(value, currencyCode),
                             "Amount",
                           ]}
                         />
@@ -634,7 +654,7 @@ export default function Home() {
 
                     <Tooltip
                       formatter={(value) => [
-                        `₹${Number(value).toLocaleString("en-IN")}`,
+                        formatMoney(value, currencyCode),
                         "Spending",
                       ]}
                     />

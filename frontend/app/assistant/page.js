@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { authFetch, getUserStorageKey } from "../lib/auth";
+import { useToast } from "../components/ToastProvider";
 
 const CHAT_STORAGE_KEY = "expenseai_chat_history";
 const CHAT_EVENT = "expenseai-chat-change";
@@ -77,6 +78,7 @@ export default function Assistant() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef(null);
+  const toast = useToast();
 
   const messages = useSyncExternalStore(
     subscribeChat,
@@ -91,6 +93,7 @@ export default function Assistant() {
   const handleClearChat = () => {
     if (loading) return;
     writeChatMessages(INITIAL_MESSAGES);
+    toast.info("Chat history cleared.");
   };
 
   const handleSubmit = async (e) => {
@@ -136,6 +139,7 @@ export default function Assistant() {
         },
       ]);
     } catch {
+      toast.error("Failed to get AI response.");
       writeChatMessages([
         ...updatedWithUser,
         {

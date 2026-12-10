@@ -3,12 +3,23 @@
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useToast } from "./ToastProvider";
 import {
+  authFetch,
   clearAuth,
   getServerUserSnapshot,
+  getToken,
   getUserSnapshot,
+  setAuth,
   subscribeAuth,
 } from "../lib/auth";
+import {
+  CURRENCIES,
+  getCurrencySnapshot,
+  getServerCurrencySnapshot,
+  setCurrencyCode,
+  subscribeCurrency,
+} from "../lib/currency";
 
 const THEME_STORAGE_KEY = "expenseai_theme";
 const THEME_EVENT = "expenseai-theme-change";
@@ -45,6 +56,7 @@ export default function Sidebar() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
+  const toast = useToast();
   const theme = useSyncExternalStore(
     subscribeTheme,
     getThemeSnapshot,
@@ -55,7 +67,33 @@ export default function Sidebar() {
     getUserSnapshot,
     getServerUserSnapshot
   );
+  const currencyCode = useSyncExternalStore(
+    subscribeCurrency,
+    getCurrencySnapshot,
+    getServerCurrencySnapshot
+  );
   const isDark = theme === "dark";
+
+  const handleCurrencyChange = async (nextCode) => {
+    setCurrencyCode(nextCode);
+    toast.success(`Currency switched to ${nextCode}`);
+    if (!user || !getToken()) return;
+    try {
+      const response = await authFetch("/auth/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: user.name, currency: nextCode }),
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success && data.token && data.user) {
+          setAuth(data.token, data.user);
+        }
+      }
+    } catch {
+      // Local currency preference already saved
+    }
+  };
 
   const toggleTheme = () => {
     const nextTheme = isDark ? "light" : "dark";
@@ -71,6 +109,7 @@ export default function Sidebar() {
   const handleLogout = () => {
     setIsOpen(false);
     clearAuth();
+    toast.info("Signed out successfully.");
     router.replace("/login");
   };
 
@@ -110,6 +149,22 @@ export default function Sidebar() {
           <span className="rounded-full bg-slate-800 px-3 py-1 text-xs font-medium text-gray-200">
             {activeItem.icon} {activeItem.name}
           </span>
+
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-800/80 px-3 py-2">
+            <span className="text-xs font-medium text-gray-300">Currency</span>
+            <select
+              aria-label="Select Currency"
+              value={currencyCode}
+              onChange={(e) => handleCurrencyChange(e.target.value)}
+              className="sidebar-select rounded border px-2 py-1 text-xs font-medium outline-none"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.symbol} {c.code}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <button
             type="button"
@@ -195,6 +250,22 @@ export default function Sidebar() {
               </button>
             </div>
           )}
+
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-800/80 px-3 py-2">
+            <span className="text-xs font-medium text-gray-300">Currency</span>
+            <select
+              aria-label="Select Currency"
+              value={currencyCode}
+              onChange={(e) => handleCurrencyChange(e.target.value)}
+              className="sidebar-select rounded border px-2 py-1 text-xs font-medium outline-none"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.symbol} {c.code}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <button
             type="button"

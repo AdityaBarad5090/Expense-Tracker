@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Sidebar from "./Sidebar";
+import { ToastProvider } from "./ToastProvider";
 import {
   getServerUserSnapshot,
   getToken,
@@ -33,11 +34,15 @@ export default function AppShell({ children }) {
   }, [isAuthPage, pathname, router, user]);
 
   if (isAuthPage) {
-    return <div className="min-h-screen bg-gray-100">{children}</div>;
+    return (
+      <ToastProvider>
+        <div className="min-h-screen bg-gray-100">{children}</div>
+      </ToastProvider>
+    );
   }
 
   return (
-    <>
+    <ToastProvider>
       <Sidebar />
       <main className="min-h-screen md:ml-64">
         {user ? (
@@ -48,6 +53,6 @@ export default function AppShell({ children }) {
           </div>
         )}
       </main>
-    </>
+    </ToastProvider>
   );
 }

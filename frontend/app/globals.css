@@ -36,6 +36,12 @@ textarea::placeholder {
   color: #9ca3af;
 }
 
+.sidebar-select {
+  background-color: #1e293b !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
 /* Dark Mode Palette */
 html.dark,
 html.dark body {

@@ -104,6 +104,7 @@ class LoginRequest(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     name: str
+    currency: str | None = None
 
 
 class ChangePasswordRequest(BaseModel):
@@ -203,6 +204,7 @@ async def update_profile(
             update_user_profile,
             current_user["id"],
             request.name,
+            request.currency,
         )
         return {
             "success": True,

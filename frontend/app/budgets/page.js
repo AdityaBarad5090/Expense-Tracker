@@ -1,10 +1,18 @@
 
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import DataTable from "../components/DataTable";
 import CategorySelect from "../components/CategorySelect";
 import { authFetch } from "../lib/auth";
+import { useToast } from "../components/ToastProvider";
+import {
+  formatMoney,
+  getCurrencyInfo,
+  getCurrencySnapshot,
+  getServerCurrencySnapshot,
+  subscribeCurrency,
+} from "../lib/currency";
 
 export default function Budgets() {
   const today = new Date();
@@ -16,6 +24,13 @@ export default function Budgets() {
   const [message, setMessage] = useState("");
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState(null);
+  const toast = useToast();
+  const currencyCode = useSyncExternalStore(
+    subscribeCurrency,
+    getCurrencySnapshot,
+    getServerCurrencySnapshot
+  );
+  const currencySymbol = getCurrencyInfo(currencyCode).symbol;
 
   const year = today.getFullYear();
   const month = today.getMonth() + 1;
@@ -193,11 +208,11 @@ export default function Budgets() {
         throw new Error(data.message || "Failed to save budget.");
       }
 
-      setMessage(
-        isEditing
-          ? "Monthly budget updated successfully!"
-          : "Monthly budget saved successfully!"
-      );
+      const successMsg = isEditing
+        ? "Monthly budget updated successfully!"
+        : "Monthly budget saved successfully!";
+      setMessage(successMsg);
+      toast.success(successMsg);
       setEditingCategory(null);
       setAmount("");
       setCategory("Food");
@@ -205,7 +220,9 @@ export default function Budgets() {
 
       await fetchBudgets();
     } catch (error) {
-      setMessage(error.message || "Something went wrong.");
+      const msg = error.message || "Something went wrong.";
+      setMessage(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -255,13 +272,13 @@ export default function Budgets() {
       key: "amount",
       label: "Monthly Budget",
       sortValue: (b) => Number(b.amount),
-      render: (b) => `₹${b.amount.toFixed(2)}`,
+      render: (b) => formatMoney(b.amount, currencyCode),
     },
     {
       key: "spent",
       label: "Spent",
       sortValue: (b) => Number(b.spent),
-      render: (b) => `₹${b.spent.toFixed(2)}`,
+      render: (b) => formatMoney(b.spent, currencyCode),
     },
     {
       key: "remaining",
@@ -275,7 +292,7 @@ export default function Budgets() {
               remaining < 0 ? "text-red-600" : "text-green-600"
             }`}
           >
-            ₹{remaining.toFixed(2)}
+            {formatMoney(remaining, currencyCode)}
           </span>
         );
       },
@@ -391,7 +408,7 @@ export default function Budgets() {
 
               <div>
                 <label className="mb-2 block font-medium text-gray-700">
-                  Budget Amount (₹)
+                  Budget Amount ({currencySymbol})
                 </label>
 
                 <input
@@ -499,7 +516,7 @@ export default function Budgets() {
                   </p>
 
                   <p className="text-2xl font-bold text-gray-800">
-                    ₹{budget.amount.toFixed(2)}
+                    {formatMoney(budget.amount, currencyCode)}
                   </p>
 
                   <div className="mt-5 h-3 rounded-full bg-gray-200">
@@ -511,7 +528,7 @@ export default function Budgets() {
 
                   <div className="mt-4 flex justify-between text-sm">
                     <span className="text-gray-500">
-                      Spent: ₹{budget.spent.toFixed(2)}
+                      Spent: {formatMoney(budget.spent, currencyCode)}
                     </span>
 
                     <span
@@ -521,7 +538,7 @@ export default function Budgets() {
                           : "text-green-600"
                       }`}
                     >
-                      Remaining: ₹{remaining.toFixed(2)}
+                      Remaining: {formatMoney(remaining, currencyCode)}
                     </span>
                   </div>
 

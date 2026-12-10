@@ -1,9 +1,17 @@
 
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import DataTable from "../components/DataTable";
 import { authFetch } from "../lib/auth";
+import { useToast } from "../components/ToastProvider";
+import {
+  formatMoney,
+  formatMoneyPdf,
+  getCurrencySnapshot,
+  getServerCurrencySnapshot,
+  subscribeCurrency,
+} from "../lib/currency";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
@@ -37,6 +45,12 @@ export default function Reports() {
   const [highestCategory, setHighestCategory] = useState("None");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const toast = useToast();
+  const currencyCode = useSyncExternalStore(
+    subscribeCurrency,
+    getCurrencySnapshot,
+    getServerCurrencySnapshot
+  );
 
   const monthNames = [
     "January", "February", "March", "April",
@@ -187,7 +201,7 @@ const exportPDF = () => {
     30
   );
 
-  doc.text(`Total Spending: Rs. ${total}`, 14, 40);
+  doc.text(`Total Spending: ${formatMoneyPdf(total, currencyCode)}`, 14, 40);
   doc.text(`Highest Category: ${highestCategory}`, 14, 50);
 
   autoTable(doc, {
@@ -195,12 +209,13 @@ const exportPDF = () => {
     head: [["Category", "Amount", "Expenses"]],
     body: categories.map((item) => [
       item.name,
-      `Rs. ${item.amount}`,
+      formatMoneyPdf(item.amount, currencyCode),
       item.count,
     ]),
   });
 
   doc.save(`Expense-Report-${year}-${month}.pdf`);
+  toast.success("PDF report downloaded!");
 };
 
 // Export report as Excel
@@ -237,6 +252,7 @@ const exportExcel = () => {
     workbook,
     `Expense-Report-${year}-${month}.xlsx`
   );
+  toast.success("Excel report downloaded!");
 };
 
   const reportCategoryOptions = useMemo(() => {
@@ -264,7 +280,7 @@ const exportExcel = () => {
       sortValue: (item) => Number(item.amount),
       render: (item) => (
         <span className="font-medium text-gray-800">
-          ₹{item.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {formatMoney(item.amount, currencyCode)}
         </span>
       ),
     },
@@ -306,7 +322,7 @@ const exportExcel = () => {
       sortValue: (expense) => Number(expense.amount),
       render: (expense) => (
         <span className="font-medium text-gray-800">
-          ₹{Number(expense.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {formatMoney(expense.amount, currencyCode)}
         </span>
       ),
     },
@@ -385,10 +401,7 @@ const exportExcel = () => {
             <div className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
               <p className="text-sm text-gray-500 sm:text-base">Total Spending</p>
               <h2 className="mt-2 text-2xl font-bold text-gray-800 sm:mt-3 sm:text-3xl">
-                ₹{total.toLocaleString("en-IN", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+                {formatMoney(total, currencyCode)}
               </h2>
               <p className="mt-2 text-sm text-gray-500">
                 {monthNames[Number(month) - 1]} {year}
@@ -450,7 +463,7 @@ const exportExcel = () => {
                       </Pie>
                       <Tooltip
                         formatter={(value) => [
-                          `₹${Number(value).toLocaleString("en-IN")}`,
+                          formatMoney(value, currencyCode),
                           "Spending",
                         ]}
                       />
@@ -477,7 +490,7 @@ const exportExcel = () => {
                       <YAxis />
                       <Tooltip
                         formatter={(value) => [
-                          `₹${Number(value).toLocaleString("en-IN")}`,
+                          formatMoney(value, currencyCode),
                           "Spending",
                         ]}
                       />
@@ -522,7 +535,7 @@ const exportExcel = () => {
           <YAxis />
           <Tooltip
             formatter={(value) => [
-              `₹${Number(value).toLocaleString("en-IN")}`,
+              formatMoney(value, currencyCode),
               "Daily Spending",
             ]}
           />
@@ -565,7 +578,7 @@ const exportExcel = () => {
                         </span>
 
                         <span className="text-right text-gray-600">
-                          ₹{category.amount.toLocaleString("en-IN")} (
+                          {formatMoney(category.amount, currencyCode)} (
                           {percentage.toFixed(1)}%)
                         </span>
                       </div>

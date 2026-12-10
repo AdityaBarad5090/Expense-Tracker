@@ -8,16 +8,34 @@ import {
   setAuth,
   subscribeAuth,
 } from "../lib/auth";
+import {
+  CURRENCIES,
+  formatMoney,
+  getCurrencySnapshot,
+  getServerCurrencySnapshot,
+  setCurrencyCode,
+  subscribeCurrency,
+} from "../lib/currency";
+import { useToast } from "../components/ToastProvider";
 
 export default function ProfilePage() {
+  const toast = useToast();
   const storedUser = useSyncExternalStore(
     subscribeAuth,
     getUserSnapshot,
     getServerUserSnapshot
   );
+  const activeCurrency = useSyncExternalStore(
+    subscribeCurrency,
+    getCurrencySnapshot,
+    getServerCurrencySnapshot
+  );
 
   const [name, setName] = useState(storedUser?.name || "");
   const [email, setEmail] = useState(storedUser?.email || "");
+  const [currency, setCurrency] = useState(
+    storedUser?.currency || activeCurrency
+  );
   const [createdAt, setCreatedAt] = useState("");
   const [stats, setStats] = useState({
     total_expenses_count: 0,
@@ -52,6 +70,10 @@ export default function ProfilePage() {
         if (response.ok && data.success) {
           setName(data.user?.name || "");
           setEmail(data.user?.email || "");
+          if (data.user?.currency) {
+            setCurrency(data.user.currency);
+            setCurrencyCode(data.user.currency);
+          }
           setCreatedAt(data.user?.created_at || "");
           setStats(
             data.stats || {
@@ -87,7 +109,7 @@ export default function ProfilePage() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, currency }),
       });
       if (response.status === 401) return;
 
@@ -98,9 +120,17 @@ export default function ProfilePage() {
 
       setAuth(data.token, data.user);
       setName(data.user.name);
-      setProfileMessage(data.message || "Profile updated successfully.");
+      if (data.user.currency) {
+        setCurrency(data.user.currency);
+        setCurrencyCode(data.user.currency);
+      }
+      const msg = data.message || "Profile updated successfully.";
+      setProfileMessage(msg);
+      toast.success(msg);
     } catch (err) {
-      setProfileError(err.message || "Failed to update profile.");
+      const msg = err.message || "Failed to update profile.";
+      setProfileError(msg);
+      toast.error(msg);
     } finally {
       setProfileSaving(false);
     }
@@ -112,7 +142,9 @@ export default function ProfilePage() {
     setPasswordError("");
 
     if (newPassword !== confirmPassword) {
-      setPasswordError("New password and confirmation do not match.");
+      const msg = "New password and confirmation do not match.";
+      setPasswordError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -138,9 +170,13 @@ export default function ProfilePage() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setPasswordMessage(data.message || "Password changed successfully.");
+      const msg = data.message || "Password changed successfully.";
+      setPasswordMessage(msg);
+      toast.success(msg);
     } catch (err) {
-      setPasswordError(err.message || "Failed to change password.");
+      const msg = err.message || "Failed to change password.";
+      setPasswordError(msg);
+      toast.error(msg);
     } finally {
       setPasswordSaving(false);
     }
@@ -171,13 +207,7 @@ export default function ProfilePage() {
           <h2 className="mt-2 text-2xl font-bold text-gray-800 sm:text-3xl">
             {loadingStats
               ? "..."
-              : `₹${Number(stats.total_expenses_amount || 0).toLocaleString(
-                  "en-IN",
-                  {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  }
-                )}`}
+              : formatMoney(stats.total_expenses_amount || 0, activeCurrency)}
           </h2>
         </div>
 
@@ -242,6 +272,23 @@ export default function ProfilePage() {
               <p className="mt-1 text-xs text-gray-400">
                 Email is used for signing in and cannot be changed.
               </p>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-gray-700">
+                Preferred Currency
+              </label>
+              <select
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 p-3 text-sm outline-none focus:border-blue-500"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {profileMessage && (

@@ -4,9 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { API_BASE_URL, setAuth } from "../lib/auth";
+import { useToast } from "../components/ToastProvider";
 
 export default function LoginPage() {
   const router = useRouter();
+  const toast = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -33,9 +35,12 @@ export default function LoginPage() {
       }
 
       setAuth(data.token, data.user);
+      toast.success(`Welcome back, ${data.user?.name || "user"}!`);
       router.replace("/");
     } catch (err) {
-      setError(err.message || "Failed to log in.");
+      const msg = err.message || "Failed to log in.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }

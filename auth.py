@@ -27,6 +27,8 @@ JWT_SECRET = os.getenv(
 )
 JWT_ALGORITHM = "HS256"
 TOKEN_EXPIRE_DAYS = 7
+SUPPORTED_CURRENCIES = frozenset({"INR", "USD", "EUR", "GBP"})
+DEFAULT_CURRENCY = "INR"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -99,6 +101,7 @@ def register_user(name: str, email: str, password: str) -> dict:
         "name": clean_name,
         "email": clean_email,
         "password_hash": hash_password(password),
+        "currency": DEFAULT_CURRENCY,
         "created_at": datetime.now(timezone.utc),
     }
 
@@ -116,6 +119,7 @@ def register_user(name: str, email: str, password: str) -> dict:
             "id": user_id,
             "name": clean_name,
             "email": clean_email,
+            "currency": DEFAULT_CURRENCY,
         },
     }
 
@@ -130,7 +134,7 @@ def authenticate_user(email: str, password: str) -> dict:
 
     user = users_collection.find_one(
         {"email": clean_email},
-        {"name": 1, "email": 1, "password_hash": 1},
+        {"name": 1, "email": 1, "password_hash": 1, "currency": 1},
     )
 
     if not user or not verify_password(password, user.get("password_hash", "")):
@@ -138,6 +142,7 @@ def authenticate_user(email: str, password: str) -> dict:
 
     user_id = str(user["_id"])
     token = create_access_token(user_id, user["email"], user["name"])
+    currency = user.get("currency", DEFAULT_CURRENCY)
 
     return {
         "token": token,
@@ -145,6 +150,7 @@ def authenticate_user(email: str, password: str) -> dict:
             "id": user_id,
             "name": user["name"],
             "email": user["email"],
+            "currency": currency,
         },
     }
 
@@ -177,7 +183,7 @@ def get_current_user(
 
     user = users_collection.find_one(
         {"_id": object_id},
-        {"name": 1, "email": 1},
+        {"name": 1, "email": 1, "currency": 1},
     )
     if not user:
         raise HTTPException(
@@ -189,6 +195,7 @@ def get_current_user(
         "id": str(user["_id"]),
         "name": user["name"],
         "email": user["email"],
+        "currency": user.get("currency", DEFAULT_CURRENCY),
     }
 
 
@@ -203,7 +210,7 @@ def get_user_profile_summary(user_id: str) -> dict:
 
     user = users_collection.find_one(
         {"_id": object_id},
-        {"name": 1, "email": 1, "created_at": 1},
+        {"name": 1, "email": 1, "currency": 1, "created_at": 1},
     )
     if not user:
         raise ValueError("User account not found.")
@@ -235,6 +242,7 @@ def get_user_profile_summary(user_id: str) -> dict:
             "id": user_id,
             "name": user["name"],
             "email": user["email"],
+            "currency": user.get("currency", DEFAULT_CURRENCY),
             "created_at": created_at_str,
         },
         "stats": {
@@ -246,13 +254,25 @@ def get_user_profile_summary(user_id: str) -> dict:
     }
 
 
-def update_user_profile(user_id: str, name: str) -> dict:
-    """Update a user's display name and return a refreshed JWT token."""
+def update_user_profile(
+    user_id: str,
+    name: str,
+    currency: str | None = None,
+) -> dict:
+    """Update a user's display name and preferred currency, returning a refreshed JWT token."""
     ensure_indexes()
 
     clean_name = name.strip()
     if len(clean_name) < 2:
         raise ValueError("Name must be at least 2 characters.")
+
+    clean_currency: str | None = None
+    if currency is not None:
+        clean_currency = currency.strip().upper()
+        if clean_currency not in SUPPORTED_CURRENCIES:
+            raise ValueError(
+                f"Unsupported currency. Choose from: {', '.join(sorted(SUPPORTED_CURRENCIES))}."
+            )
 
     try:
         object_id = ObjectId(user_id)
@@ -261,14 +281,16 @@ def update_user_profile(user_id: str, name: str) -> dict:
 
     user = users_collection.find_one(
         {"_id": object_id},
-        {"email": 1},
+        {"email": 1, "currency": 1},
     )
     if not user:
         raise ValueError("User account not found.")
 
+    final_currency = clean_currency or user.get("currency", DEFAULT_CURRENCY)
+
     users_collection.update_one(
         {"_id": object_id},
-        {"$set": {"name": clean_name}},
+        {"$set": {"name": clean_name, "currency": final_currency}},
     )
 
     token = create_access_token(user_id, user["email"], clean_name)
@@ -279,6 +301,7 @@ def update_user_profile(user_id: str, name: str) -> dict:
             "id": user_id,
             "name": clean_name,
             "email": user["email"],
+            "currency": final_currency,
         },
     }
 

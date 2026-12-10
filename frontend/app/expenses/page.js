@@ -1,10 +1,18 @@
 
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
 import DataTable from "../components/DataTable";
 import CategorySelect, { DEFAULT_CATEGORIES } from "../components/CategorySelect";
 import { authFetch } from "../lib/auth";
+import { useToast } from "../components/ToastProvider";
+import {
+  formatMoney,
+  getCurrencyInfo,
+  getCurrencySnapshot,
+  getServerCurrencySnapshot,
+  subscribeCurrency,
+} from "../lib/currency";
 
 export default function Expenses() {
   const [title, setTitle] = useState("");
@@ -17,9 +25,16 @@ export default function Expenses() {
   const [message, setMessage] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const toast = useToast();
   const [suggestingCategory, setSuggestingCategory] = useState(false);
   const [aiSuggested, setAiSuggested] = useState(false);
   const [categoryManuallyChanged, setCategoryManuallyChanged] = useState(false);
+  const currencyCode = useSyncExternalStore(
+    subscribeCurrency,
+    getCurrencySnapshot,
+    getServerCurrencySnapshot
+  );
+  const currencySymbol = getCurrencyInfo(currencyCode).symbol;
 
   useEffect(() => {
     fetchExpenses();
@@ -114,8 +129,11 @@ export default function Expenses() {
       }
 
       setMessage("Expense deleted successfully!");
+      toast.success("Expense deleted successfully!");
     } catch (error) {
-      setMessage(error.message || "Something went wrong.");
+      const msg = error.message || "Something went wrong.";
+      setMessage(msg);
+      toast.error(msg);
     }
   };
 
@@ -166,15 +184,19 @@ export default function Expenses() {
         );
 
         setMessage("Expense updated successfully!");
+        toast.success("Expense updated successfully!");
       } else {
         setMessage("Expense saved successfully!");
+        toast.success("Expense added successfully!");
         await fetchExpenses();
       }
 
       resetForm();
       setIsFormOpen(false);
     } catch (error) {
-      setMessage(error.message || "Something went wrong.");
+      const msg = error.message || "Something went wrong.";
+      setMessage(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -256,7 +278,7 @@ export default function Expenses() {
       sortValue: (expense) => Number(expense.amount),
       render: (expense) => (
         <span className="font-medium text-gray-800">
-          ₹{expense.amount.toFixed(2)}
+          {formatMoney(expense.amount, currencyCode)}
         </span>
       ),
     },
@@ -361,7 +383,7 @@ export default function Expenses() {
 
               <div>
                 <label className="mb-2 block text-sm font-medium text-gray-700">
-                  Amount (₹)
+                  Amount ({currencySymbol})
                 </label>
                 <input
                   type="number"
