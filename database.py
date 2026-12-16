@@ -24,6 +24,7 @@ db = client[DB_NAME]
 expenses_collection = db["expenses"]
 budgets_collection = db["budgets"]
 users_collection = db["users"]
+splits_collection = db["splits"]
 
 _index_lock = threading.Lock()
 _indexes_ensured = False
@@ -39,6 +40,7 @@ def ensure_indexes():
         if _indexes_ensured:
             return
         users_collection.create_index([("email", 1)], unique=True)
+        splits_collection.create_index([("user_id", 1), ("date", -1)])
         expenses_collection.create_index([("date", -1)])
         expenses_collection.create_index([("user_id", 1), ("date", -1)])
         expenses_collection.create_index([("user_id", 1), ("category", 1), ("date", -1)])

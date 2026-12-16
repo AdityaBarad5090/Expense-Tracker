@@ -1,12 +1,15 @@
 import asyncio
 from collections import OrderedDict
 from contextlib import AsyncExitStack
+from datetime import datetime, timezone
 import os
 import sys
 import threading
 import time
 from typing import Any
 
+from bson import ObjectId
+from bson.errors import InvalidId
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors as genai_errors
@@ -14,7 +17,7 @@ from google.genai import types
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from database import ensure_indexes
+from database import ensure_indexes, splits_collection
 import server as mcp_tools_module
 
 load_dotenv()
@@ -765,3 +768,213 @@ async def suggest_expense_category(
 
     _cache.set(cache_key, chosen)
     return chosen
+
+
+def _clean_participants(participants: list[str]) -> list[str]:
+    seen = set()
+    cleaned = []
+    for raw in participants or []:
+        name = str(raw).strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(name)
+    return cleaned
+
+
+def _compute_equal_split(total_amount: float, participants: list[str]) -> tuple[float, list[dict]]:
+    total_cents = round(float(total_amount) * 100)
+    if total_cents <= 0:
+        raise ValueError("Total amount must be greater than 0")
+    if not participants:
+        raise ValueError("At least one participant is required")
+
+    headcount = len(participants) + 1
+    base_cents, remainder = divmod(total_cents, headcount)
+    your_cents = base_cents + (1 if remainder > 0 else 0)
+
+    entries = []
+    for idx, name in enumerate(participants):
+        share_cents = base_cents + (1 if (idx + 1) < remainder else 0)
+        entries.append({
+            "name": name,
+            "share": round(share_cents / 100.0, 2),
+            "settled": False,
+            "settled_at": None,
+        })
+
+    return round(your_cents / 100.0, 2), entries
+
+
+def _serialize_split(doc: dict) -> dict:
+    return {
+        "id": str(doc["_id"]),
+        "title": doc.get("title", ""),
+        "total_amount": float(doc.get("total_amount", 0)),
+        "your_share": float(doc.get("your_share", 0)),
+        "category": doc.get("category", "Other"),
+        "date": doc.get("date", ""),
+        "participants": [
+            {
+                "name": p.get("name", ""),
+                "share": float(p.get("share", 0)),
+                "settled": bool(p.get("settled", False)),
+                "settled_at": p.get("settled_at"),
+            }
+            for p in doc.get("participants", [])
+        ],
+        "settled": bool(doc.get("settled", False)),
+        "settled_at": doc.get("settled_at"),
+        "created_at": doc.get("created_at"),
+        "added_to_expenses": bool(doc.get("added_to_expenses", False)),
+    }
+
+
+async def create_split_in_database(
+    title: str,
+    total_amount: float,
+    category: str,
+    participants: list[str],
+    date: str = "",
+    add_to_expenses: bool = False,
+    user_id: str = "",
+) -> dict:
+    if not user_id:
+        raise ValueError("Authenticated user is required")
+
+    clean_title = (title or "").strip()
+    if not clean_title:
+        raise ValueError("Title is required")
+
+    clean_category = (category or "").strip() or "Other"
+    clean_names = _clean_participants(participants)
+    your_share, participant_entries = _compute_equal_split(total_amount, clean_names)
+    date_str = (date or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    doc = {
+        "user_id": user_id,
+        "title": clean_title,
+        "total_amount": round(float(total_amount), 2),
+        "your_share": your_share,
+        "category": clean_category,
+        "date": date_str,
+        "participants": participant_entries,
+        "settled": False,
+        "settled_at": None,
+        "created_at": now_iso,
+        "added_to_expenses": bool(add_to_expenses),
+    }
+
+    def _insert():
+        ensure_indexes()
+        result = splits_collection.insert_one(doc)
+        doc["_id"] = result.inserted_id
+        if add_to_expenses:
+            mcp_tools_module.add_expense(
+                title=f"{clean_title} (Your Split)",
+                amount=your_share,
+                category=clean_category,
+                date=date_str,
+                user_id=user_id,
+            )
+        return _serialize_split(doc)
+
+    created = await asyncio.to_thread(_insert)
+    _cache.invalidate_namespaces("splits", user_id=user_id)
+    if add_to_expenses:
+        _invalidate_for_tool("add_expense", user_id=user_id)
+    return created
+
+
+async def get_splits_from_database(user_id: str = "") -> list[dict]:
+    cache_key = ("splits", user_id, "all")
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    def _query():
+        ensure_indexes()
+        cursor = splits_collection.find({"user_id": user_id}).sort([("date", -1), ("_id", -1)])
+        return [_serialize_split(doc) for doc in cursor]
+
+    splits = await asyncio.to_thread(_query)
+    _cache.set(cache_key, splits)
+    return splits
+
+
+async def settle_split_in_database(
+    split_id: str,
+    participant_name: str = "",
+    settle_all: bool = False,
+    settled: bool = True,
+    user_id: str = "",
+) -> dict:
+    try:
+        oid = ObjectId(split_id)
+    except InvalidId as exc:
+        raise ValueError("Invalid split ID") from exc
+
+    def _update():
+        ensure_indexes()
+        existing = splits_collection.find_one({"_id": oid, "user_id": user_id})
+        if not existing:
+            raise ValueError("Split expense not found")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        target_name = (participant_name or "").strip().lower()
+        updated_participants = []
+        matched = False
+
+        for entry in existing.get("participants", []):
+            item = dict(entry)
+            if settle_all or not target_name or item.get("name", "").strip().lower() == target_name:
+                item["settled"] = bool(settled)
+                item["settled_at"] = now_iso if settled else None
+                matched = True
+            updated_participants.append(item)
+
+        if not settle_all and target_name and not matched:
+            raise ValueError(f"Participant '{participant_name}' not found in this split")
+
+        all_settled = bool(updated_participants) and all(bool(p.get("settled")) for p in updated_participants)
+        split_settled_at = now_iso if all_settled else None
+
+        splits_collection.update_one(
+            {"_id": oid, "user_id": user_id},
+            {
+                "$set": {
+                    "participants": updated_participants,
+                    "settled": all_settled,
+                    "settled_at": split_settled_at,
+                }
+            },
+        )
+        existing["participants"] = updated_participants
+        existing["settled"] = all_settled
+        existing["settled_at"] = split_settled_at
+        return _serialize_split(existing)
+
+    updated = await asyncio.to_thread(_update)
+    _cache.invalidate_namespaces("splits", user_id=user_id)
+    return updated
+
+
+async def delete_split_in_database(split_id: str, user_id: str = "") -> bool:
+    try:
+        oid = ObjectId(split_id)
+    except InvalidId as exc:
+        raise ValueError("Invalid split ID") from exc
+
+    def _delete():
+        ensure_indexes()
+        result = splits_collection.delete_one({"_id": oid, "user_id": user_id})
+        if result.deleted_count == 0:
+            raise ValueError("Split expense not found")
+        return True
+
+    deleted = await asyncio.to_thread(_delete)
+    _cache.invalidate_namespaces("splits", user_id=user_id)
+    return deleted

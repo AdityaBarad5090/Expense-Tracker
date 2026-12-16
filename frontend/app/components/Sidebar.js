@@ -27,6 +27,7 @@ const THEME_EVENT = "expenseai-theme-change";
 const menuItems = [
   { name: "Dashboard", path: "/", icon: "📊" },
   { name: "Expenses", path: "/expenses", icon: "💰" },
+  { name: "Split Expenses", path: "/splits", icon: "🤝" },
   { name: "Budgets", path: "/budgets", icon: "🎯" },
   { name: "Reports", path: "/reports", icon: "📈" },
   { name: "AI Assistant", path: "/assistant", icon: "🤖" },

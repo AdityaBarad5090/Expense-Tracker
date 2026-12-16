@@ -31,6 +31,10 @@ from mcp_service import (
     get_category_spending_from_database,
     check_budget_status_from_database,
     suggest_expense_category,
+    create_split_in_database,
+    get_splits_from_database,
+    settle_split_in_database,
+    delete_split_in_database,
     warm_up_mcp,
     close_mcp,
     close_gemini,
@@ -536,3 +540,124 @@ async def check_budget_status(
             "success": False,
             "message": str(e)
         }
+
+
+class CreateSplitRequest(BaseModel):
+    title: str
+    total_amount: float
+    category: str = "Other"
+    participants: list[str]
+    date: str = ""
+    add_to_expenses: bool = False
+
+
+class SettleSplitRequest(BaseModel):
+    participant_name: str = ""
+    settle_all: bool = False
+    settled: bool = True
+
+
+@app.get("/splits")
+async def fetch_splits(current_user: dict = Depends(get_current_user)):
+    try:
+        splits = await get_splits_from_database(user_id=current_user["id"])
+        return {
+            "success": True,
+            "splits": splits,
+        }
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.post("/splits")
+async def create_split(
+    request: CreateSplitRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        split = await create_split_in_database(
+            title=request.title,
+            total_amount=request.total_amount,
+            category=request.category,
+            participants=request.participants,
+            date=request.date,
+            add_to_expenses=request.add_to_expenses,
+            user_id=current_user["id"],
+        )
+        return {
+            "success": True,
+            "split": split,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.put("/splits/{split_id}/settle")
+async def settle_split(
+    split_id: str,
+    request: SettleSplitRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        split = await settle_split_in_database(
+            split_id=split_id,
+            participant_name=request.participant_name,
+            settle_all=request.settle_all,
+            settled=request.settled,
+            user_id=current_user["id"],
+        )
+        return {
+            "success": True,
+            "split": split,
+        }
+    except ValueError as e:
+        msg = str(e)
+        status = 404 if "not found" in msg.lower() else 400
+        return JSONResponse(
+            status_code=status,
+            content={"success": False, "message": msg},
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.delete("/splits/{split_id}")
+async def remove_split(
+    split_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        await delete_split_in_database(
+            split_id=split_id,
+            user_id=current_user["id"],
+        )
+        return {
+            "success": True,
+            "message": "Split expense deleted",
+        }
+    except ValueError as e:
+        msg = str(e)
+        status = 404 if "not found" in msg.lower() else 400
+        return JSONResponse(
+            status_code=status,
+            content={"success": False, "message": msg},
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
