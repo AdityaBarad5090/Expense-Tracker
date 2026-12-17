@@ -1,8 +1,11 @@
 import asyncio
 from collections import OrderedDict
 from contextlib import AsyncExitStack
+import csv
 from datetime import datetime, timezone
+import io
 import os
+import re
 import sys
 import threading
 import time
@@ -17,7 +20,7 @@ from google.genai import types
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from database import ensure_indexes, splits_collection
+from database import ensure_indexes, expenses_collection, splits_collection
 import server as mcp_tools_module
 
 load_dotenv()
@@ -978,3 +981,249 @@ async def delete_split_in_database(split_id: str, user_id: str = "") -> bool:
     deleted = await asyncio.to_thread(_delete)
     _cache.invalidate_namespaces("splits", user_id=user_id)
     return deleted
+
+
+_CSV_TITLE_HEADERS = {"title", "description", "merchant", "name", "item", "memo", "narration", "expense"}
+_CSV_AMOUNT_HEADERS = {"amount", "cost", "price", "value", "debit", "total", "spent"}
+_CSV_CATEGORY_HEADERS = {"category", "type", "tag", "group"}
+_CSV_DATE_HEADERS = {"date", "transaction date", "tx date", "posted date", "expense date"}
+_MAX_CSV_ROWS = 500
+
+
+def _normalize_header(name: str) -> str:
+    return re.sub(r"[\s_-]+", " ", (name or "").strip().lower())
+
+
+def _find_csv_column(headers: list[str], candidates: set[str]) -> str | None:
+    for header in headers:
+        if _normalize_header(header) in candidates:
+            return header
+    for header in headers:
+        norm = _normalize_header(header)
+        if any(candidate in norm for candidate in candidates):
+            return header
+    return None
+
+
+def _parse_csv_amount(raw: Any) -> float:
+    text = str(raw or "").strip()
+    if not text:
+        raise ValueError("Amount is missing")
+    cleaned = re.sub(r"[^\d.\-]", "", text.replace(",", ""))
+    if not cleaned:
+        raise ValueError(f"Invalid amount '{text}'")
+    value = round(float(cleaned), 2)
+    if value <= 0:
+        raise ValueError("Amount must be greater than 0")
+    return value
+
+
+def _parse_csv_date(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    date_part = text[:10] if re.match(r"^\d{4}[-/]\d{2}[-/]\d{2}[T\s]", text) else text
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y"):
+        try:
+            return datetime.strptime(date_part, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+
+    raise ValueError(f"Invalid date '{text}' (expected YYYY-MM-DD)")
+
+
+def _sanitize_csv_cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
+async def parse_expenses_csv(
+    csv_content: str,
+    auto_categorize: bool = True,
+    available_categories: list[str] | None = None,
+) -> tuple[list[dict], list[dict]]:
+    text = (csv_content or "").lstrip("\ufeff").strip()
+    if not text:
+        raise ValueError("CSV content is empty")
+
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise ValueError("CSV header row is missing")
+
+    headers = [h for h in reader.fieldnames if h is not None]
+    title_col = _find_csv_column(headers, _CSV_TITLE_HEADERS)
+    amount_col = _find_csv_column(headers, _CSV_AMOUNT_HEADERS)
+    category_col = _find_csv_column(headers, _CSV_CATEGORY_HEADERS)
+    date_col = _find_csv_column(headers, _CSV_DATE_HEADERS)
+
+    if not title_col or not amount_col:
+        raise ValueError(
+            "CSV must contain Title/Description and Amount columns"
+        )
+
+    parsed_rows: list[dict] = []
+    skipped_rows: list[dict] = []
+
+    for row_num, raw_row in enumerate(reader, start=2):
+        if len(parsed_rows) + len(skipped_rows) >= _MAX_CSV_ROWS:
+            skipped_rows.append({
+                "row": row_num,
+                "reason": f"Row limit of {_MAX_CSV_ROWS} exceeded; remaining rows skipped",
+            })
+            break
+
+        if not any(str(v or "").strip() for v in raw_row.values()):
+            continue
+
+        title_val = str(raw_row.get(title_col) or "").strip()
+        if not title_val:
+            skipped_rows.append({"row": row_num, "reason": "Missing title"})
+            continue
+
+        try:
+            amount_val = _parse_csv_amount(raw_row.get(amount_col))
+            date_val = _parse_csv_date(raw_row.get(date_col) if date_col else "")
+        except ValueError as exc:
+            skipped_rows.append({"row": row_num, "reason": str(exc)})
+            continue
+
+        category_val = str(raw_row.get(category_col) or "").strip() if category_col else ""
+        parsed_rows.append({
+            "row": row_num,
+            "title": title_val,
+            "amount": amount_val,
+            "category": category_val,
+            "date": date_val,
+            "ai_categorized": False,
+        })
+
+    if not parsed_rows and not skipped_rows:
+        raise ValueError("No expense rows found in CSV")
+
+    needs_cat = [r for r in parsed_rows if not r["category"]]
+    if needs_cat:
+        allowed = list(available_categories or DEFAULT_EXPENSE_CATEGORIES)
+        if auto_categorize:
+            semaphore = asyncio.Semaphore(5)
+
+            async def _classify(unique_title: str) -> tuple[str, str]:
+                async with semaphore:
+                    chosen = await suggest_expense_category(
+                        title=unique_title,
+                        available_categories=allowed,
+                    )
+                    return unique_title.lower(), chosen
+
+            unique_titles = list({r["title"].lower(): r["title"] for r in needs_cat}.values())
+            results = await asyncio.gather(*[_classify(t) for t in unique_titles])
+            cat_map = dict(results)
+
+            for r in needs_cat:
+                r["category"] = cat_map.get(r["title"].lower(), "Other")
+                r["ai_categorized"] = True
+        else:
+            for r in needs_cat:
+                r["category"] = "Other"
+
+    return parsed_rows, skipped_rows
+
+
+async def import_expenses_to_database(
+    rows: list[dict],
+    user_id: str = "",
+) -> dict:
+    if not user_id:
+        raise ValueError("Authenticated user is required")
+    if not rows:
+        raise ValueError("No valid expense rows to import")
+
+    now = datetime.now()
+    docs = []
+    skipped = []
+
+    for idx, item in enumerate(rows[:_MAX_CSV_ROWS], start=1):
+        title_val = str(item.get("title") or "").strip()
+        category_val = str(item.get("category") or "").strip() or "Other"
+        if not title_val:
+            skipped.append({"row": item.get("row", idx), "reason": "Missing title"})
+            continue
+        try:
+            amount_val = _parse_csv_amount(item.get("amount"))
+            date_val = _parse_csv_date(item.get("date"))
+        except ValueError as exc:
+            skipped.append({"row": item.get("row", idx), "reason": str(exc)})
+            continue
+
+        docs.append({
+            "title": title_val,
+            "amount": amount_val,
+            "category": category_val,
+            "date": date_val,
+            "created_at": now,
+            "user_id": user_id,
+        })
+
+    if not docs:
+        raise ValueError("No valid expense rows to import")
+
+    def _bulk_insert():
+        ensure_indexes()
+        result = expenses_collection.insert_many(docs)
+        return len(result.inserted_ids)
+
+    imported_count = await asyncio.to_thread(_bulk_insert)
+    _invalidate_for_tool("add_expense", user_id=user_id)
+
+    return {
+        "imported_count": imported_count,
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+    }
+
+
+async def export_expenses_csv_from_database(
+    user_id: str = "",
+    category: str = "",
+    start_date: str = "",
+    end_date: str = "",
+) -> str:
+    if not user_id:
+        raise ValueError("Authenticated user is required")
+
+    filters: dict[str, Any] = {"user_id": user_id}
+    if category.strip():
+        filters["category"] = {
+            "$regex": f"^{re.escape(category.strip())}$",
+            "$options": "i",
+        }
+    if start_date.strip() or end_date.strip():
+        date_filter: dict[str, str] = {}
+        if start_date.strip():
+            date_filter["$gte"] = _parse_csv_date(start_date)
+        if end_date.strip():
+            date_filter["$lte"] = _parse_csv_date(end_date)
+        filters["date"] = date_filter
+
+    def _fetch_and_format():
+        ensure_indexes()
+        cursor = expenses_collection.find(
+            filters,
+            {"title": 1, "amount": 1, "category": 1, "date": 1},
+        ).sort([("date", -1), ("_id", -1)])
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["title", "amount", "category", "date"])
+        for doc in cursor:
+            writer.writerow([
+                _sanitize_csv_cell(doc.get("title", "")),
+                f"{float(doc.get('amount', 0)):.2f}",
+                _sanitize_csv_cell(doc.get("category", "")),
+                doc.get("date", ""),
+            ])
+        return buf.getvalue()
+
+    return await asyncio.to_thread(_fetch_and_format)

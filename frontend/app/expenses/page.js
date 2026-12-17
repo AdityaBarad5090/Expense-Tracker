@@ -4,6 +4,7 @@
 import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
 import DataTable from "../components/DataTable";
 import CategorySelect, { DEFAULT_CATEGORIES } from "../components/CategorySelect";
+import CsvImportModal from "../components/CsvImportModal";
 import { authFetch } from "../lib/auth";
 import { useToast } from "../components/ToastProvider";
 import {
@@ -25,6 +26,7 @@ export default function Expenses() {
   const [message, setMessage] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isCsvOpen, setIsCsvOpen] = useState(false);
   const toast = useToast();
   const [suggestingCategory, setSuggestingCategory] = useState(false);
   const [aiSuggested, setAiSuggested] = useState(false);
@@ -332,13 +334,23 @@ export default function Expenses() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenAddForm}
-          className="w-full rounded-lg bg-blue-600 px-5 py-3 font-medium text-white shadow-sm hover:bg-blue-700 sm:w-auto"
-        >
-          + Add Expense
-        </button>
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <button
+            type="button"
+            onClick={() => setIsCsvOpen(true)}
+            className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:w-auto"
+          >
+            📥 Import CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenAddForm}
+            className="w-full rounded-lg bg-blue-600 px-5 py-3 font-medium text-white shadow-sm hover:bg-blue-700 sm:w-auto"
+          >
+            + Add Expense
+          </button>
+        </div>
       </div>
 
       {!isFormOpen && message && (
@@ -491,11 +503,34 @@ export default function Expenses() {
             { type: "select", key: "category", label: "Category", options: categoryOptions },
             { type: "dateRange", key: "date", dateKey: "date" },
           ]}
+          exportConfig={{
+            filename: `expenses-${new Date().toISOString().slice(0, 10)}.csv`,
+            columns: [
+              { key: "title", label: "Title" },
+              {
+                key: "amount",
+                label: "Amount",
+                numeric: true,
+                value: (row) => Number(row.amount || 0).toFixed(2),
+              },
+              { key: "category", label: "Category" },
+              { key: "date", label: "Date" },
+            ],
+            onExport: (count) => toast.success(`Exported ${count} expenses to CSV!`),
+          }}
           defaultSort={{ key: "date", direction: "desc" }}
           initialPageSize={10}
           emptyMessage="No matching expenses found."
         />
       </div>
+
+      <CsvImportModal
+        isOpen={isCsvOpen}
+        onClose={() => setIsCsvOpen(false)}
+        onImported={fetchExpenses}
+        categoryOptions={categoryOptions}
+        currencyCode={currencyCode}
+      />
     </div>
   );
 }

@@ -553,6 +553,45 @@ export default function SplitExpensesPage() {
             (row) => (row.participants || []).map((p) => p.name).join(" "),
           ]}
           filters={filters}
+          exportConfig={{
+            filename: `split-expenses-${new Date().toISOString().slice(0, 10)}.csv`,
+            columns: [
+              { key: "title", label: "Bill" },
+              {
+                key: "total_amount",
+                label: "Total Amount",
+                numeric: true,
+                value: (row) => Number(row.total_amount || 0).toFixed(2),
+              },
+              {
+                key: "your_share",
+                label: "Your Share",
+                numeric: true,
+                value: (row) => Number(row.your_share || 0).toFixed(2),
+              },
+              { key: "category", label: "Category" },
+              { key: "date", label: "Date" },
+              {
+                key: "status",
+                label: "Status",
+                value: (row) => (row.settled ? "Settled" : "Pending"),
+              },
+              {
+                key: "participants",
+                label: "Participants",
+                value: (row) =>
+                  (row.participants || [])
+                    .map(
+                      (p) =>
+                        `${p.name}: ${Number(p.share || 0).toFixed(2)} (${
+                          p.settled ? "Settled" : "Pending"
+                        })`
+                    )
+                    .join("; "),
+              },
+            ],
+            onExport: (count) => toast.success(`Exported ${count} split bills to CSV!`),
+          }}
           defaultSort={{ key: "date", direction: "desc" }}
           emptyMessage="No split expenses yet. Click '+ Split Expense' to divide your first bill!"
         />

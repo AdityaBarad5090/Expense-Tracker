@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from auth import (
@@ -35,6 +35,9 @@ from mcp_service import (
     get_splits_from_database,
     settle_split_in_database,
     delete_split_in_database,
+    parse_expenses_csv,
+    import_expenses_to_database,
+    export_expenses_csv_from_database,
     warm_up_mcp,
     close_mcp,
     close_gemini,
@@ -655,6 +658,101 @@ async def remove_split(
         return JSONResponse(
             status_code=status,
             content={"success": False, "message": msg},
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
+
+
+class ImportExpensesCsvRequest(BaseModel):
+    csv_content: str = ""
+    rows: list[dict] | None = None
+    auto_categorize: bool = True
+    categories: list[str] = []
+    dry_run: bool = False
+
+
+@app.post("/expenses/import-csv")
+async def import_expenses_csv(
+    request: ImportExpensesCsvRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        if request.dry_run:
+            preview_rows, skipped_rows = await parse_expenses_csv(
+                csv_content=request.csv_content,
+                auto_categorize=request.auto_categorize,
+                available_categories=request.categories,
+            )
+            return {
+                "success": True,
+                "dry_run": True,
+                "rows": preview_rows,
+                "skipped": skipped_rows,
+                "valid_count": len(preview_rows),
+                "skipped_count": len(skipped_rows),
+            }
+
+        skipped_rows: list[dict] = []
+        rows_to_import = request.rows
+        if rows_to_import is None:
+            rows_to_import, skipped_rows = await parse_expenses_csv(
+                csv_content=request.csv_content,
+                auto_categorize=request.auto_categorize,
+                available_categories=request.categories,
+            )
+
+        summary = await import_expenses_to_database(
+            rows=rows_to_import,
+            user_id=current_user["id"],
+        )
+        combined_skipped = skipped_rows + summary.get("skipped", [])
+        return {
+            "success": True,
+            "dry_run": False,
+            "imported_count": summary["imported_count"],
+            "skipped_count": len(combined_skipped),
+            "skipped": combined_skipped,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.get("/expenses/export")
+async def export_expenses_csv(
+    category: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        csv_text = await export_expenses_csv_from_database(
+            user_id=current_user["id"],
+            category=category,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        return Response(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="expenses.csv"'
+            },
+        )
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
         )
     except Exception as e:
         return JSONResponse(

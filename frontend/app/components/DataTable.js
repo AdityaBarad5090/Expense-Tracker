@@ -1,10 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { exportRowsToCsv } from "../lib/csv";
 
 export default function DataTable({
   title,
   headerRight = null,
+  exportConfig = null,
   data = [],
   columns = [],
   searchPlaceholder = "Search...",
@@ -49,7 +51,9 @@ export default function DataTable({
         const haystacks =
           typeof searchFields === "function"
             ? searchFields(row)
-            : searchFields.map((field) => row?.[field]);
+            : searchFields.map((field) =>
+                typeof field === "function" ? field(row) : row?.[field]
+              );
 
         const matched = haystacks.some((val) =>
           String(val ?? "")
@@ -63,8 +67,9 @@ export default function DataTable({
         const selected = filterValues[filter.key] || "all";
         if (selected === "all") continue;
 
-        if (filter.predicate) {
-          if (!filter.predicate(row, selected)) return false;
+        const customPredicate = filter.predicate || filter.filterFn;
+        if (customPredicate) {
+          if (!customPredicate(row, selected)) return false;
         } else {
           const cellValue = String(row?.[filter.key] ?? "").toLowerCase();
           if (cellValue !== String(selected).toLowerCase()) return false;
@@ -72,7 +77,8 @@ export default function DataTable({
       }
 
       if (dateFilter) {
-        const rowDate = String(row?.[dateFilter.dateKey] ?? "");
+        const dateKey = dateFilter.dateKey || dateFilter.key || "date";
+        const rowDate = String(row?.[dateKey] ?? "");
         if (dateFrom && (!rowDate || rowDate < dateFrom)) return false;
         if (dateTo && (!rowDate || rowDate > dateTo)) return false;
       }
@@ -143,12 +149,33 @@ export default function DataTable({
 
   return (
     <div className="rounded-xl bg-white p-4 shadow-sm sm:p-6">
-      {(title || headerRight) && (
+      {(title || headerRight || exportConfig) && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
           {title && (
             <h2 className="text-lg font-bold text-gray-800 sm:text-xl">{title}</h2>
           )}
-          {headerRight}
+          <div className="flex flex-wrap items-center gap-2">
+            {exportConfig && (
+              <button
+                type="button"
+                disabled={sortedData.length === 0}
+                onClick={() => {
+                  exportRowsToCsv(
+                    exportConfig.filename || "export.csv",
+                    exportConfig.columns || [],
+                    sortedData
+                  );
+                  if (typeof exportConfig.onExport === "function") {
+                    exportConfig.onExport(sortedData.length);
+                  }
+                }}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                ⬇ Export CSV ({sortedData.length})
+              </button>
+            )}
+            {headerRight}
+          </div>
         </div>
       )}
 
