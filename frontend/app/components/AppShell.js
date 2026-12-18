@@ -11,7 +11,7 @@ import {
   subscribeAuth,
 } from "../lib/auth";
 
-const AUTH_ROUTES = new Set(["/login", "/register"]);
+const AUTH_ROUTES = new Set(["/login", "/register", "/forgot-password", "/reset-password"]);
 
 export default function AppShell({ children }) {
   const pathname = usePathname();

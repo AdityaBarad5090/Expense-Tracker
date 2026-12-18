@@ -16,6 +16,8 @@ from auth import (
     get_current_user,
     get_user_profile_summary,
     register_user,
+    request_password_reset,
+    reset_password_with_otp,
     update_user_profile,
 )
 from database import client as mongo_client, warm_up_database
@@ -116,6 +118,16 @@ class UpdateProfileRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
+    new_password: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    otp: str
     new_password: str
 
 
@@ -240,6 +252,47 @@ async def change_password(
         return {
             "success": True,
             "message": "Password changed successfully.",
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.post("/auth/forgot-password")
+async def forgot_password(request: ForgotPasswordRequest):
+    try:
+        result = await asyncio.to_thread(request_password_reset, request.email)
+        return {
+            "success": True,
+            "email_sent": result["email_sent"],
+            "message": "If an account exists for that email, a 6-digit OTP has been sent to your registered email address.",
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+    except RuntimeError as e:
+        return JSONResponse(
+            status_code=503,
+            content={"success": False, "message": str(e)},
+        )
+
+
+@app.post("/auth/reset-password")
+async def reset_password(request: ResetPasswordRequest):
+    try:
+        await asyncio.to_thread(
+            reset_password_with_otp,
+            request.email,
+            request.otp,
+            request.new_password,
+        )
+        return {
+            "success": True,
+            "message": "Password reset successfully. You can now sign in with your new password.",
         }
     except ValueError as e:
         return JSONResponse(
