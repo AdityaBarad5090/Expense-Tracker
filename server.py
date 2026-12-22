@@ -32,6 +32,7 @@ def add_expense(
     category: str,
     date: str = "",
     user_id: str = "",
+    payment_method: str = "Cash",
 ) -> str:
     """Add a new expense to the database."""
 
@@ -48,10 +49,13 @@ def add_expense(
     except ValueError:
         return "Error: Date must be in YYYY-MM-DD format."
 
+    clean_payment_method = (payment_method or "").strip() or "Cash"
+
     expense = {
         "title": title.strip(),
         "amount": amount,
         "category": category.strip(),
+        "payment_method": clean_payment_method,
         "date": expense_date,
         "created_at": datetime.now()
     }
@@ -70,13 +74,17 @@ def get_expenses(
     start_date: str = "",
     end_date: str = "",
     user_id: str = "",
+    payment_method: str = "",
 ) -> str:
-    """Get expenses filtered by category, date, or date range."""
+    """Get expenses filtered by category, payment method, date, or date range."""
 
     filters = _apply_user_scope({}, user_id)
 
     if category.strip():
         filters["category"] = _case_insensitive_exact(category.strip())
+
+    if payment_method.strip():
+        filters["payment_method"] = _case_insensitive_exact(payment_method.strip())
 
     if date.strip():
         try:
@@ -113,7 +121,7 @@ def get_expenses(
     expenses = list(
         expenses_collection.find(
             filters,
-            {"title": 1, "amount": 1, "category": 1, "date": 1},
+            {"title": 1, "amount": 1, "category": 1, "payment_method": 1, "date": 1},
         )
         .sort("date", -1)
         .limit(100)
@@ -127,6 +135,7 @@ def get_expenses(
             "title": expense["title"],
             "amount": float(expense["amount"]),
             "category": expense["category"],
+            "payment_method": expense.get("payment_method") or "Cash",
             "date": expense["date"]
         })
 
@@ -206,6 +215,64 @@ def get_category_wise_spending(
 
 
 @mcp.tool()
+def get_wallet_spending(
+    start_date: str,
+    end_date: str,
+    user_id: str = "",
+) -> str:
+    """Calculate spending breakdown by payment method / wallet for a date range."""
+
+    try:
+        start = datetime.strptime(start_date, "%Y-%m-%d")
+        end = datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        return "Error: Dates must use YYYY-MM-DD format."
+
+    if start > end:
+        return "Error: Start date cannot be after end date."
+
+    match_filter = _apply_user_scope(
+        {
+            "date": {
+                "$gte": start_date,
+                "$lte": end_date,
+            }
+        },
+        user_id,
+    )
+
+    pipeline = [
+        {"$match": match_filter},
+        {
+            "$group": {
+                "_id": {"$ifNull": ["$payment_method", "Cash"]},
+                "total": {"$sum": "$amount"},
+                "count": {"$sum": 1},
+            }
+        },
+        {"$sort": {"total": -1}},
+    ]
+
+    results = list(expenses_collection.aggregate(pipeline))
+    if not results:
+        return f"No expenses found between {start_date} and {end_date}."
+
+    total_spending = sum(item["total"] for item in results)
+    lines = [
+        f"Payment Method Spending Report: {start_date} to {end_date}",
+        f"Total Spending: {total_spending:.2f}",
+        "",
+        "Wallet Breakdown:",
+    ]
+    for item in results:
+        lines.append(
+            f"{item['_id']}: {item['total']:.2f} ({item['count']} expenses)"
+        )
+    lines.append(f"\nTop Payment Method: {results[0]['_id']}")
+    return "\n".join(lines)
+
+
+@mcp.tool()
 def delete_expense(expense_id: str, user_id: str = "") -> str:
     """Delete an expense using its unique MongoDB ID."""
 
@@ -235,11 +302,13 @@ def update_expense(
     amount: float = 0,
     category: str = "",
     user_id: str = "",
+    payment_method: str = "",
 ) -> str:
     """Update an expense using its unique MongoDB ID."""
 
     expense_id = expense_id.strip()
     category = category.strip()
+    payment_method = (payment_method or "").strip()
 
     if not expense_id:
         return "Error: Expense ID is required."
@@ -252,8 +321,8 @@ def update_expense(
     if amount < 0:
         return "Error: Amount cannot be negative."
 
-    if amount == 0 and not category:
-        return "Error: Provide a new amount or category."
+    if amount == 0 and not category and not payment_method:
+        return "Error: Provide a new amount, category, or payment method."
 
     update_fields = {}
 
@@ -262,6 +331,9 @@ def update_expense(
 
     if category:
         update_fields["category"] = category
+
+    if payment_method:
+        update_fields["payment_method"] = payment_method
 
     result = expenses_collection.update_one(
         _apply_user_scope({"_id": object_id}, user_id),

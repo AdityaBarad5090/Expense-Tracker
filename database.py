@@ -48,6 +48,7 @@ def ensure_indexes():
         expenses_collection.create_index([("date", -1)])
         expenses_collection.create_index([("user_id", 1), ("date", -1)])
         expenses_collection.create_index([("user_id", 1), ("category", 1), ("date", -1)])
+        expenses_collection.create_index([("user_id", 1), ("payment_method", 1), ("date", -1)])
         expenses_collection.create_index([("category", 1), ("date", -1)])
         expenses_collection.create_index([("amount", -1)])
         budgets_collection.create_index([("user_id", 1), ("period", -1), ("category", 1)])

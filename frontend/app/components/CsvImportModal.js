@@ -4,13 +4,14 @@ import { useState } from "react";
 import { authFetch } from "../lib/auth";
 import { downloadCsvFile } from "../lib/csv";
 import { formatMoney } from "../lib/currency";
+import { DEFAULT_PAYMENT_METHODS } from "./PaymentMethodSelect";
 import { useToast } from "./ToastProvider";
 
 const SAMPLE_CSV = [
-  "title,amount,category,date",
-  "Morning Coffee,5.50,Food,2026-04-10",
-  "Metro Pass,32.00,,2026-04-11",
-  "Electricity Bill,84.25,Bills,2026-04-12",
+  "title,amount,category,payment_method,date",
+  "Morning Coffee,5.50,Food,UPI,2026-04-10",
+  "Metro Pass,32.00,,Debit Card,2026-04-11",
+  "Electricity Bill,84.25,Bills,Credit Card,2026-04-12",
 ].join("\r\n");
 
 export default function CsvImportModal({
@@ -105,6 +106,14 @@ export default function CsvImportModal({
     setPreviewRows((prev) =>
       prev.map((row, i) =>
         i === index ? { ...row, category: nextCategory, ai_categorized: false } : row
+      )
+    );
+  };
+
+  const handlePaymentMethodChange = (index, nextMethod) => {
+    setPreviewRows((prev) =>
+      prev.map((row, i) =>
+        i === index ? { ...row, payment_method: nextMethod } : row
       )
     );
   };
@@ -261,6 +270,7 @@ export default function CsvImportModal({
                         <th className="px-3 py-2">Title</th>
                         <th className="px-3 py-2">Amount</th>
                         <th className="px-3 py-2">Category</th>
+                        <th className="px-3 py-2">Wallet</th>
                         <th className="px-2 py-2"></th>
                       </tr>
                     </thead>
@@ -300,6 +310,24 @@ export default function CsvImportModal({
                                 </span>
                               )}
                             </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <select
+                              value={row.payment_method || "Cash"}
+                              onChange={(e) => handlePaymentMethodChange(idx, e.target.value)}
+                              className="rounded border border-gray-300 px-2 py-1 text-xs"
+                            >
+                              {Array.from(
+                                new Set([
+                                  ...DEFAULT_PAYMENT_METHODS,
+                                  row.payment_method || "Cash",
+                                ])
+                              ).map((method) => (
+                                <option key={method} value={method}>
+                                  {method}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td className="px-2 py-2 text-right">
                             <button

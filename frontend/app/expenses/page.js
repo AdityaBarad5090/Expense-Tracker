@@ -4,6 +4,7 @@
 import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
 import DataTable from "../components/DataTable";
 import CategorySelect, { DEFAULT_CATEGORIES } from "../components/CategorySelect";
+import PaymentMethodSelect, { DEFAULT_PAYMENT_METHODS } from "../components/PaymentMethodSelect";
 import CsvImportModal from "../components/CsvImportModal";
 import { authFetch } from "../lib/auth";
 import { useToast } from "../components/ToastProvider";
@@ -19,6 +20,7 @@ export default function Expenses() {
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("Food");
+  const [paymentMethod, setPaymentMethod] = useState("UPI");
   const [date, setDate] = useState("");
 
   const [expenses, setExpenses] = useState([]);
@@ -62,6 +64,7 @@ export default function Expenses() {
           ...expense,
           id: expense._id || index,
           amount: Number(expense.amount),
+          payment_method: expense.payment_method || "Cash",
         }))
       );
     } catch (error) {
@@ -74,6 +77,7 @@ export default function Expenses() {
     setTitle("");
     setAmount("");
     setCategory("Food");
+    setPaymentMethod("UPI");
     setDate("");
     setSuggestingCategory(false);
     setAiSuggested(false);
@@ -91,6 +95,7 @@ export default function Expenses() {
     setTitle(expense.title);
     setAmount(String(expense.amount));
     setCategory(expense.category);
+    setPaymentMethod(expense.payment_method || "Cash");
     setDate(expense.date);
     setMessage("");
     setIsFormOpen(true);
@@ -161,6 +166,7 @@ export default function Expenses() {
             ...(isEditing ? {} : { title, date }),
             amount: Number(amount),
             category,
+            payment_method: paymentMethod,
           }),
         }
       );
@@ -180,6 +186,7 @@ export default function Expenses() {
                 ...expense,
                 amount: Number(amount),
                 category,
+                payment_method: paymentMethod,
               }
               : expense
           )
@@ -207,6 +214,11 @@ export default function Expenses() {
   const categoryOptions = useMemo(() => {
     const dynamic = expenses.map((e) => e.category).filter(Boolean);
     return Array.from(new Set([...DEFAULT_CATEGORIES, ...dynamic]));
+  }, [expenses]);
+
+  const paymentMethodOptions = useMemo(() => {
+    const dynamic = expenses.map((e) => e.payment_method).filter(Boolean);
+    return Array.from(new Set([...DEFAULT_PAYMENT_METHODS, ...dynamic]));
   }, [expenses]);
 
   const requestCategorySuggestion = useCallback(async (expenseTitle, signal) => {
@@ -290,6 +302,15 @@ export default function Expenses() {
       render: (expense) => (
         <span className="inline-block rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
           {expense.category}
+        </span>
+      ),
+    },
+    {
+      key: "payment_method",
+      label: "Wallet",
+      render: (expense) => (
+        <span className="inline-block rounded-full bg-purple-50 px-2.5 py-1 text-xs font-medium text-purple-700">
+          {expense.payment_method || "Cash"}
         </span>
       ),
     },
@@ -448,6 +469,17 @@ export default function Expenses() {
 
               <div>
                 <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Payment Method / Wallet
+                </label>
+                <PaymentMethodSelect
+                  value={paymentMethod}
+                  onChange={setPaymentMethod}
+                  existingMethods={paymentMethodOptions}
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
                   Date
                 </label>
                 <input
@@ -497,10 +529,11 @@ export default function Expenses() {
           title="All Expenses"
           data={expenses}
           columns={expenseColumns}
-          searchPlaceholder="Search by title, category, or date..."
-          searchFields={["title", "category", "date"]}
+          searchPlaceholder="Search by title, category, wallet, or date..."
+          searchFields={["title", "category", "payment_method", "date"]}
           filters={[
             { type: "select", key: "category", label: "Category", options: categoryOptions },
+            { type: "select", key: "payment_method", label: "Wallet", options: paymentMethodOptions },
             { type: "dateRange", key: "date", dateKey: "date" },
           ]}
           exportConfig={{
@@ -514,6 +547,7 @@ export default function Expenses() {
                 value: (row) => Number(row.amount || 0).toFixed(2),
               },
               { key: "category", label: "Category" },
+              { key: "payment_method", label: "Payment Method" },
               { key: "date", label: "Date" },
             ],
             onExport: (count) => toast.success(`Exported ${count} expenses to CSV!`),

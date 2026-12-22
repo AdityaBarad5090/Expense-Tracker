@@ -261,6 +261,24 @@ const exportExcel = () => {
     );
   }, [monthlyExpenses]);
 
+  const reportWalletOptions = useMemo(() => {
+    return Array.from(
+      new Set(monthlyExpenses.map((e) => e.payment_method || "Cash").filter(Boolean))
+    );
+  }, [monthlyExpenses]);
+
+  const walletBreakdown = useMemo(() => {
+    const map = new Map();
+    for (const exp of monthlyExpenses) {
+      const method = exp.payment_method || "Cash";
+      const prev = map.get(method) || { name: method, amount: 0, count: 0 };
+      prev.amount += Number(exp.amount || 0);
+      prev.count += 1;
+      map.set(method, prev);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [monthlyExpenses]);
+
   const categoryTableColumns = [
     {
       key: "name",
@@ -309,6 +327,15 @@ const exportExcel = () => {
       render: (expense) => (
         <span className="inline-block rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
           {expense.category}
+        </span>
+      ),
+    },
+    {
+      key: "payment_method",
+      label: "Wallet",
+      render: (expense) => (
+        <span className="inline-block rounded-full bg-purple-50 px-2.5 py-1 text-xs font-medium text-purple-700">
+          {expense.payment_method || "Cash"}
         </span>
       ),
     },
@@ -552,6 +579,75 @@ const exportExcel = () => {
     </div>
   )}
 </div>
+          {/* Payment Method / Wallet Breakdown */}
+          {walletBreakdown.length > 0 && (
+            <div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+              <h2 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
+                Payment Method / Wallet Breakdown
+              </h2>
+
+              <div className="grid gap-6 lg:grid-cols-2">
+                <div className="h-64 sm:h-72">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={walletBreakdown}
+                        dataKey="amount"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius="70%"
+                        label={({ name, percent }) =>
+                          `${name} ${(percent * 100).toFixed(1)}%`
+                        }
+                      >
+                        {walletBreakdown.map((wallet, index) => (
+                          <Cell
+                            key={wallet.name}
+                            fill={chartColors[index % chartColors.length]}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(value) => [
+                          formatMoney(value, currencyCode),
+                          "Spending",
+                        ]}
+                      />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="space-y-4 self-center">
+                  {walletBreakdown.map((wallet, index) => {
+                    const pct = total > 0 ? (wallet.amount / total) * 100 : 0;
+                    return (
+                      <div key={wallet.name}>
+                        <div className="mb-1.5 flex justify-between gap-3 text-sm">
+                          <span className="font-medium text-gray-700">
+                            {wallet.name} ({wallet.count}{" "}
+                            {wallet.count === 1 ? "tx" : "txs"})
+                          </span>
+                          <span className="font-semibold text-gray-800">
+                            {formatMoney(wallet.amount, currencyCode)} (
+                            {pct.toFixed(1)}%)
+                          </span>
+                        </div>
+                        <div className="h-2.5 rounded-full bg-gray-200">
+                          <div
+                            className={`h-2.5 rounded-full ${colors[index % colors.length]}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Category Report */}
           <div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
             <h2 className="mb-4 text-lg font-bold text-gray-800 sm:mb-6 sm:text-xl">
@@ -621,14 +717,21 @@ const exportExcel = () => {
               title="Monthly Transactions"
               data={monthlyExpenses}
               columns={reportTransactionColumns}
-              searchPlaceholder="Search transactions by title, category, or date..."
-              searchFields={["title", "category", "date"]}
+              searchPlaceholder="Search transactions by title, category, wallet, or date..."
+              searchFields={["title", "category", "payment_method", "date"]}
               filters={[
                 {
                   type: "select",
                   key: "category",
                   label: "Category",
                   options: reportCategoryOptions,
+                },
+                {
+                  type: "select",
+                  key: "payment_method",
+                  label: "Wallet",
+                  options: reportWalletOptions,
+                  filterFn: (row, value) => (row.payment_method || "Cash") === value,
                 },
                 { type: "dateRange", key: "date", dateKey: "date" },
               ]}

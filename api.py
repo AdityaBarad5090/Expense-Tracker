@@ -366,6 +366,7 @@ async def create_expense(
             category=request.get("category"),
             date=request.get("date", ""),
             user_id=current_user["id"],
+            payment_method=request.get("payment_method", "Cash"),
         )
 
         return {
@@ -424,6 +425,7 @@ async def remove_expense(
 class UpdateExpenseRequest(BaseModel):
     amount: float = 0
     category: str = ""
+    payment_method: str = ""
 
 
 @app.put("/expenses/{expense_id}")
@@ -438,6 +440,7 @@ async def update_expense(
             amount=request.amount,
             category=request.category,
             user_id=current_user["id"],
+            payment_method=request.payment_method,
         )
 
         return {

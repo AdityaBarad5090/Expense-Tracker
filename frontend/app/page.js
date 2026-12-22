@@ -346,6 +346,28 @@ export default function Home() {
     );
   }, [summary.recentExpenses]);
 
+  const dashboardWalletOptions = useMemo(() => {
+    return Array.from(
+      new Set(
+        summary.recentExpenses
+          .map((e) => e.payment_method || "Cash")
+          .filter(Boolean)
+      )
+    );
+  }, [summary.recentExpenses]);
+
+  const walletSpending = useMemo(() => {
+    const map = new Map();
+    for (const exp of summary.recentExpenses) {
+      const method = exp.payment_method || "Cash";
+      const prev = map.get(method) || { name: method, amount: 0, count: 0 };
+      prev.amount += Number(exp.amount || 0);
+      prev.count += 1;
+      map.set(method, prev);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [summary.recentExpenses]);
+
   const dashboardExpenseColumns = [
     {
       key: "title",
@@ -360,6 +382,15 @@ export default function Home() {
       render: (expense) => (
         <span className="inline-block rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
           {expense.category}
+        </span>
+      ),
+    },
+    {
+      key: "payment_method",
+      label: "Wallet",
+      render: (expense) => (
+        <span className="inline-block rounded-full bg-purple-50 px-2.5 py-1 text-xs font-medium text-purple-700">
+          {expense.payment_method || "Cash"}
         </span>
       ),
     },
@@ -560,13 +591,20 @@ export default function Home() {
                 data={summary.recentExpenses}
                 columns={dashboardExpenseColumns}
                 searchPlaceholder="Search monthly expenses..."
-                searchFields={["title", "category", "date"]}
+                searchFields={["title", "category", "payment_method", "date"]}
                 filters={[
                   {
                     type: "select",
                     key: "category",
                     label: "Category",
                     options: dashboardCategoryOptions,
+                  },
+                  {
+                    type: "select",
+                    key: "payment_method",
+                    label: "Wallet",
+                    options: dashboardWalletOptions,
+                    filterFn: (row, value) => (row.payment_method || "Cash") === value,
                   },
                   { type: "dateRange", key: "date", dateKey: "date" },
                 ]}
@@ -630,6 +668,59 @@ export default function Home() {
                       </PieChart>
                     </ResponsiveContainer>
                   </div>
+                </div>
+              )}
+            </div>
+
+            {/* Payment Method / Wallet Breakdown */}
+            <div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
+                <h3 className="text-lg font-bold text-gray-800 sm:text-xl">
+                  Spending by Payment Method
+                </h3>
+                <span className="text-xs text-gray-500">
+                  {walletSpending.length} active{" "}
+                  {walletSpending.length === 1 ? "wallet" : "wallets"}
+                </span>
+              </div>
+
+              {walletSpending.length === 0 ? (
+                <p className="text-gray-500">
+                  No payment method data available for this month.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {walletSpending.map((wallet) => {
+                    const pct =
+                      summary.totalExpenses > 0
+                        ? (wallet.amount / summary.totalExpenses) * 100
+                        : 0;
+                    return (
+                      <div
+                        key={wallet.name}
+                        className="rounded-lg border border-gray-200 bg-gray-50/70 p-4"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-gray-800">
+                            {wallet.name}
+                          </span>
+                          <span className="text-sm font-bold text-purple-700">
+                            {formatMoney(wallet.amount, currencyCode)}
+                          </span>
+                        </div>
+                        <div className="mt-2 h-2 w-full rounded-full bg-gray-200">
+                          <div
+                            className="h-2 rounded-full bg-purple-600"
+                            style={{ width: `${Math.min(100, pct)}%` }}
+                          />
+                        </div>
+                        <p className="mt-1.5 text-xs text-gray-500">
+                          {pct.toFixed(1)}% of monthly spend · {wallet.count}{" "}
+                          {wallet.count === 1 ? "tx" : "txs"}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

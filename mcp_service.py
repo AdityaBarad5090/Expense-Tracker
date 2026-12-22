@@ -447,6 +447,7 @@ async def add_expense_to_database(
     category: str,
     date: str = "",
     user_id: str = "",
+    payment_method: str = "Cash",
 ):
     result_text = await asyncio.to_thread(
         _run_direct_tool,
@@ -456,6 +457,7 @@ async def add_expense_to_database(
         category=category,
         date=date,
         user_id=user_id,
+        payment_method=payment_method,
     )
 
     if not result_text.startswith("Error:"):
@@ -502,6 +504,7 @@ async def update_expense_in_database(
     amount: float = 0,
     category: str = "",
     user_id: str = "",
+    payment_method: str = "",
 ):
     result_text = await asyncio.to_thread(
         _run_direct_tool,
@@ -510,6 +513,7 @@ async def update_expense_in_database(
         amount=amount,
         category=category,
         user_id=user_id,
+        payment_method=payment_method,
     )
 
     if result_text.startswith("Error:"):
@@ -986,6 +990,7 @@ async def delete_split_in_database(split_id: str, user_id: str = "") -> bool:
 _CSV_TITLE_HEADERS = {"title", "description", "merchant", "name", "item", "memo", "narration", "expense"}
 _CSV_AMOUNT_HEADERS = {"amount", "cost", "price", "value", "debit", "total", "spent"}
 _CSV_CATEGORY_HEADERS = {"category", "type", "tag", "group"}
+_CSV_PAYMENT_HEADERS = {"payment method", "payment", "wallet", "account", "mode", "method", "card"}
 _CSV_DATE_HEADERS = {"date", "transaction date", "tx date", "posted date", "expense date"}
 _MAX_CSV_ROWS = 500
 
@@ -1057,6 +1062,7 @@ async def parse_expenses_csv(
     title_col = _find_csv_column(headers, _CSV_TITLE_HEADERS)
     amount_col = _find_csv_column(headers, _CSV_AMOUNT_HEADERS)
     category_col = _find_csv_column(headers, _CSV_CATEGORY_HEADERS)
+    payment_col = _find_csv_column(headers, _CSV_PAYMENT_HEADERS)
     date_col = _find_csv_column(headers, _CSV_DATE_HEADERS)
 
     if not title_col or not amount_col:
@@ -1091,11 +1097,15 @@ async def parse_expenses_csv(
             continue
 
         category_val = str(raw_row.get(category_col) or "").strip() if category_col else ""
+        payment_val = (
+            str(raw_row.get(payment_col) or "").strip() if payment_col else ""
+        ) or "Cash"
         parsed_rows.append({
             "row": row_num,
             "title": title_val,
             "amount": amount_val,
             "category": category_val,
+            "payment_method": payment_val,
             "date": date_val,
             "ai_categorized": False,
         })
@@ -1147,6 +1157,7 @@ async def import_expenses_to_database(
     for idx, item in enumerate(rows[:_MAX_CSV_ROWS], start=1):
         title_val = str(item.get("title") or "").strip()
         category_val = str(item.get("category") or "").strip() or "Other"
+        payment_val = str(item.get("payment_method") or "").strip() or "Cash"
         if not title_val:
             skipped.append({"row": item.get("row", idx), "reason": "Missing title"})
             continue
@@ -1161,6 +1172,7 @@ async def import_expenses_to_database(
             "title": title_val,
             "amount": amount_val,
             "category": category_val,
+            "payment_method": payment_val,
             "date": date_val,
             "created_at": now,
             "user_id": user_id,
@@ -1211,17 +1223,18 @@ async def export_expenses_csv_from_database(
         ensure_indexes()
         cursor = expenses_collection.find(
             filters,
-            {"title": 1, "amount": 1, "category": 1, "date": 1},
+            {"title": 1, "amount": 1, "category": 1, "payment_method": 1, "date": 1},
         ).sort([("date", -1), ("_id", -1)])
 
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["title", "amount", "category", "date"])
+        writer.writerow(["title", "amount", "category", "payment_method", "date"])
         for doc in cursor:
             writer.writerow([
                 _sanitize_csv_cell(doc.get("title", "")),
                 f"{float(doc.get('amount', 0)):.2f}",
                 _sanitize_csv_cell(doc.get("category", "")),
+                _sanitize_csv_cell(doc.get("payment_method") or "Cash"),
                 doc.get("date", ""),
             ])
         return buf.getvalue()
