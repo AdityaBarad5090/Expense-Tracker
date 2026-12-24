@@ -2,7 +2,7 @@ import asyncio
 from collections import OrderedDict
 from contextlib import AsyncExitStack
 import csv
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import os
 import re
@@ -1240,3 +1240,237 @@ async def export_expenses_csv_from_database(
         return buf.getvalue()
 
     return await asyncio.to_thread(_fetch_and_format)
+
+
+def _compute_behavioral_analytics(
+    user_id: str,
+    year: int,
+    month: int = 0,
+) -> dict:
+    """Aggregate year calendar heatmap, weekday patterns, streaks, and top merchants."""
+    ensure_indexes()
+    if year < 2000 or year > 2100:
+        raise ValueError("Year must be between 2000 and 2100")
+    if month < 0 or month > 12:
+        raise ValueError("Month must be between 0 and 12")
+
+    year_start = f"{year}-01-01"
+    year_end = f"{year}-12-31"
+    year_docs = list(
+        expenses_collection.find(
+            {
+                "user_id": user_id,
+                "date": {"$gte": year_start, "$lte": year_end},
+            },
+            {"title": 1, "amount": 1, "category": 1, "payment_method": 1, "date": 1},
+        )
+    )
+
+    daily_year: dict[str, dict[str, Any]] = {}
+    for doc in year_docs:
+        d = str(doc.get("date") or "")[:10]
+        if not d:
+            continue
+        amt = float(doc.get("amount") or 0)
+        bucket = daily_year.setdefault(d, {"amount": 0.0, "count": 0})
+        bucket["amount"] += amt
+        bucket["count"] += 1
+
+    non_zero_amounts = sorted(
+        v["amount"] for v in daily_year.values() if v["amount"] > 0
+    )
+
+    def _level_for(amount: float) -> int:
+        if amount <= 0 or not non_zero_amounts:
+            return 0
+        max_amt = non_zero_amounts[-1]
+        ratio = amount / max_amt if max_amt > 0 else 0
+        if ratio <= 0.25:
+            return 1
+        if ratio <= 0.50:
+            return 2
+        if ratio <= 0.75:
+            return 3
+        return 4
+
+    daily_heatmap = [
+        {
+            "date": date_str,
+            "amount": round(info["amount"], 2),
+            "count": info["count"],
+            "level": _level_for(info["amount"]),
+        }
+        for date_str, info in sorted(daily_year.items())
+    ]
+
+    month_prefix = f"{year}-{month:02d}-" if month > 0 else ""
+    period_docs = (
+        [doc for doc in year_docs if str(doc.get("date") or "").startswith(month_prefix)]
+        if month > 0
+        else year_docs
+    )
+
+    if month > 0:
+        first_day = datetime(year, month, 1, tzinfo=timezone.utc).date()
+        next_month = (
+            datetime(year + 1, 1, 1, tzinfo=timezone.utc).date()
+            if month == 12
+            else datetime(year, month + 1, 1, tzinfo=timezone.utc).date()
+        )
+        period_end = next_month - timedelta(days=1)
+    else:
+        first_day = datetime(year, 1, 1, tzinfo=timezone.utc).date()
+        period_end = datetime(year, 12, 31, tzinfo=timezone.utc).date()
+
+    today_utc = datetime.now(timezone.utc).date()
+    effective_end = min(period_end, today_utc) if first_day <= today_utc else period_end
+
+    longest_streak = 0
+    current_streak = 0
+    active_days = 0
+    zero_days = 0
+    cursor_day = first_day
+    while cursor_day <= effective_end:
+        key = cursor_day.strftime("%Y-%m-%d")
+        if daily_year.get(key, {}).get("amount", 0) > 0:
+            active_days += 1
+            current_streak = 0
+        else:
+            zero_days += 1
+            current_streak += 1
+            if current_streak > longest_streak:
+                longest_streak = current_streak
+        cursor_day += timedelta(days=1)
+
+    period_daily = (
+        [item for item in daily_heatmap if item["date"].startswith(month_prefix)]
+        if month > 0
+        else daily_heatmap
+    )
+    peak_day = (
+        max(period_daily, key=lambda item: item["amount"])
+        if period_daily
+        else None
+    )
+
+    weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    weekday_totals = [{"day": name, "amount": 0.0, "count": 0} for name in weekday_names]
+    merchant_map: dict[str, dict[str, Any]] = {}
+
+    for doc in period_docs:
+        d = str(doc.get("date") or "")[:10]
+        amt = float(doc.get("amount") or 0)
+        cat = str(doc.get("category") or "Other").strip() or "Other"
+        wallet = str(doc.get("payment_method") or "Cash").strip() or "Cash"
+        title = str(doc.get("title") or "").strip()
+
+        try:
+            wd_idx = datetime.strptime(d, "%Y-%m-%d").weekday()
+            weekday_totals[wd_idx]["amount"] += amt
+            weekday_totals[wd_idx]["count"] += 1
+        except ValueError:
+            pass
+
+        if title:
+            key = title.lower()
+            entry = merchant_map.get(key)
+            if not entry:
+                entry = {
+                    "name": title,
+                    "total_amount": 0.0,
+                    "count": 0,
+                    "categories": {},
+                    "wallets": {},
+                    "last_date": d,
+                }
+                merchant_map[key] = entry
+            entry["total_amount"] += amt
+            entry["count"] += 1
+            entry["categories"][cat] = entry["categories"].get(cat, 0) + 1
+            entry["wallets"][wallet] = entry["wallets"].get(wallet, 0) + 1
+            if d > entry["last_date"]:
+                entry["last_date"] = d
+
+    weekday_breakdown = [
+        {
+            "day": item["day"],
+            "amount": round(item["amount"], 2),
+            "count": item["count"],
+            "is_weekend": item["day"] in ("Sat", "Sun"),
+        }
+        for item in weekday_totals
+    ]
+
+    total_period_spend = sum(item["amount"] for item in weekday_breakdown)
+    weekend_spend = sum(
+        item["amount"] for item in weekday_breakdown if item["is_weekend"]
+    )
+    weekend_share_pct = (
+        round((weekend_spend / total_period_spend) * 100, 1)
+        if total_period_spend > 0
+        else 0.0
+    )
+    top_weekday_item = (
+        max(weekday_breakdown, key=lambda item: item["amount"])
+        if total_period_spend > 0
+        else None
+    )
+
+    top_merchants = []
+    for entry in merchant_map.values():
+        count = entry["count"]
+        total_amt = round(entry["total_amount"], 2)
+        top_cat = max(entry["categories"].items(), key=lambda kv: kv[1])[0]
+        top_wallet = max(entry["wallets"].items(), key=lambda kv: kv[1])[0]
+        top_merchants.append({
+            "name": entry["name"],
+            "total_amount": total_amt,
+            "count": count,
+            "avg_amount": round(total_amt / count, 2) if count > 0 else 0.0,
+            "top_category": top_cat,
+            "top_wallet": top_wallet,
+            "last_date": entry["last_date"],
+        })
+
+    top_merchants.sort(key=lambda m: (-m["total_amount"], -m["count"], m["name"].lower()))
+
+    return {
+        "year": year,
+        "month": month,
+        "daily_heatmap": daily_heatmap,
+        "weekday_breakdown": weekday_breakdown,
+        "top_merchants": top_merchants[:10],
+        "highlights": {
+            "total_spend": round(total_period_spend, 2),
+            "active_days": active_days,
+            "zero_days": zero_days,
+            "longest_no_spend_streak": longest_streak,
+            "peak_day": peak_day,
+            "weekend_share_pct": weekend_share_pct,
+            "top_weekday": top_weekday_item["day"] if top_weekday_item else None,
+        },
+    }
+
+
+async def get_behavioral_analytics_from_database(
+    year: int = 0,
+    month: int = 0,
+    user_id: str = "",
+) -> dict:
+    if not user_id:
+        raise ValueError("Authenticated user is required")
+
+    target_year = year or datetime.now(timezone.utc).year
+    cache_key = ("spending", user_id, "analytics", target_year, month)
+    hit, cached = _cache.get(cache_key)
+    if hit:
+        return cached
+
+    data = await asyncio.to_thread(
+        _compute_behavioral_analytics,
+        user_id,
+        target_year,
+        month,
+    )
+    _cache.set(cache_key, data)
+    return data

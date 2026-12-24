@@ -31,6 +31,7 @@ from mcp_service import (
     update_budget_in_database,
     get_budgets_from_database,
     get_category_spending_from_database,
+    get_behavioral_analytics_from_database,
     check_budget_status_from_database,
     suggest_expense_category,
     create_split_in_database,
@@ -546,6 +547,34 @@ async def get_budgets(
             "success": False,
             "message": str(e)
         }
+
+
+@app.get("/expenses/analytics")
+async def get_expenses_analytics(
+    year: int = 0,
+    month: int = 0,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        analytics = await get_behavioral_analytics_from_database(
+            year=year,
+            month=month,
+            user_id=current_user["id"],
+        )
+        return {
+            "success": True,
+            "analytics": analytics,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
 
 
 @app.get("/expenses/category-spending")

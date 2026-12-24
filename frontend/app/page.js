@@ -368,6 +368,27 @@ export default function Home() {
     return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
   }, [summary.recentExpenses]);
 
+  const topMerchants = useMemo(() => {
+    const map = new Map();
+    for (const exp of summary.recentExpenses) {
+      const name = String(exp.title || "").trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const prev = map.get(key) || {
+        name,
+        amount: 0,
+        count: 0,
+        category: exp.category || "Other",
+      };
+      prev.amount += Number(exp.amount || 0);
+      prev.count += 1;
+      map.set(key, prev);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.amount - a.amount || b.count - a.count)
+      .slice(0, 5);
+  }, [summary.recentExpenses]);
+
   const dashboardExpenseColumns = [
     {
       key: "title",
@@ -721,6 +742,59 @@ export default function Home() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+
+            {/* Top Merchants & Spending Rhythm */}
+            <div className="mt-6 rounded-xl bg-white p-4 shadow-sm sm:mt-8 sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-5">
+                <div>
+                  <h3 className="text-lg font-bold text-gray-800 sm:text-xl">
+                    Top Merchants This Month
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Most frequent and highest-spend expense titles
+                  </p>
+                </div>
+                <Link
+                  href="/reports"
+                  className="text-xs font-semibold text-blue-600 hover:underline sm:text-sm"
+                >
+                  Open Calendar Heatmap →
+                </Link>
+              </div>
+
+              {topMerchants.length === 0 ? (
+                <p className="text-gray-500">
+                  No merchant data recorded for this month yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  {topMerchants.map((merchant, idx) => (
+                    <div
+                      key={merchant.name}
+                      className="rounded-lg border border-gray-200 bg-gray-50/70 p-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-gray-400">
+                          #{idx + 1}
+                        </span>
+                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                          {merchant.count}x
+                        </span>
+                      </div>
+                      <p className="mt-1.5 truncate font-semibold text-gray-800">
+                        {merchant.name}
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-blue-600">
+                        {formatMoney(merchant.amount, currencyCode)}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px] text-gray-500">
+                        {merchant.category}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

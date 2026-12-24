@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import DataTable from "../components/DataTable";
+import SpendingHeatmap from "../components/SpendingHeatmap";
 import { authFetch } from "../lib/auth";
 import { useToast } from "../components/ToastProvider";
 import {
@@ -41,6 +42,7 @@ export default function Reports() {
   const [categories, setCategories] = useState([]);
   const [monthlyExpenses, setMonthlyExpenses] = useState([]);
   const [dailyTrends, setDailyTrends] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
   const [total, setTotal] = useState(0);
   const [highestCategory, setHighestCategory] = useState("None");
   const [loading, setLoading] = useState(false);
@@ -87,21 +89,33 @@ export default function Reports() {
       const lastDay = new Date(Number(year), Number(month), 0).getDate();
       const endDate = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
 
-      const [response, expensesResponse] = await Promise.all([
+      const [response, expensesResponse, analyticsResponse] = await Promise.all([
         authFetch(
           `/expenses/category-spending?start_date=${startDate}&end_date=${endDate}`
         ),
         authFetch("/expenses"),
+        authFetch(`/expenses/analytics?year=${year}&month=${month}`),
       ]);
 
-      if (response.status === 401 || expensesResponse.status === 401) {
+      if (
+        response.status === 401 ||
+        expensesResponse.status === 401 ||
+        analyticsResponse.status === 401
+      ) {
         return;
       }
 
-      const [data, expensesData] = await Promise.all([
+      const [data, expensesData, analyticsData] = await Promise.all([
         response.json(),
         expensesResponse.json(),
+        analyticsResponse.json(),
       ]);
+
+      if (analyticsResponse.ok && analyticsData.success) {
+        setAnalytics(analyticsData.analytics || null);
+      } else {
+        setAnalytics(null);
+      }
 
       if (!response.ok || !data.success) {
         throw new Error(data.message || "Failed to fetch report.");
@@ -278,6 +292,55 @@ const exportExcel = () => {
     }
     return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
   }, [monthlyExpenses]);
+
+  const merchantColumns = [
+    {
+      key: "name",
+      label: "Merchant / Title",
+      render: (item) => (
+        <span className="font-medium text-gray-800">{item.name}</span>
+      ),
+    },
+    {
+      key: "count",
+      label: "Visits",
+      sortValue: (item) => Number(item.count),
+    },
+    {
+      key: "avg_amount",
+      label: "Avg Spend",
+      sortValue: (item) => Number(item.avg_amount),
+      render: (item) => formatMoney(item.avg_amount, currencyCode),
+    },
+    {
+      key: "top_category",
+      label: "Category",
+      render: (item) => (
+        <span className="inline-block rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">
+          {item.top_category}
+        </span>
+      ),
+    },
+    {
+      key: "top_wallet",
+      label: "Top Wallet",
+      render: (item) => (
+        <span className="inline-block rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-medium text-purple-700">
+          {item.top_wallet}
+        </span>
+      ),
+    },
+    {
+      key: "total_amount",
+      label: "Total Spent",
+      sortValue: (item) => Number(item.total_amount),
+      render: (item) => (
+        <span className="font-semibold text-gray-800">
+          {formatMoney(item.total_amount, currencyCode)}
+        </span>
+      ),
+    },
+  ];
 
   const categoryTableColumns = [
     {
@@ -645,6 +708,127 @@ const exportExcel = () => {
                   })}
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Behavioral Highlights & Spending Calendar Heatmap */}
+          {analytics && (
+            <div className="mt-6 space-y-6 sm:mt-8">
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                <div className="rounded-xl bg-white p-4 shadow-sm sm:p-5">
+                  <p className="text-xs font-medium text-gray-500">Peak Spend Day</p>
+                  <p className="mt-1.5 text-lg font-bold text-rose-600 sm:text-xl">
+                    {analytics.highlights?.peak_day
+                      ? formatMoney(analytics.highlights.peak_day.amount, currencyCode)
+                      : formatMoney(0, currencyCode)}
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {analytics.highlights?.peak_day
+                      ? `${analytics.highlights.peak_day.date} (${analytics.highlights.peak_day.count} txs)`
+                      : "No spending days"}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-white p-4 shadow-sm sm:p-5">
+                  <p className="text-xs font-medium text-gray-500">
+                    No-Spend Streak
+                  </p>
+                  <p className="mt-1.5 text-lg font-bold text-emerald-600 sm:text-xl">
+                    {analytics.highlights?.longest_no_spend_streak || 0} days
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {analytics.highlights?.zero_days || 0} zero-spend days this month
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-white p-4 shadow-sm sm:p-5">
+                  <p className="text-xs font-medium text-gray-500">
+                    Weekend Spend Share
+                  </p>
+                  <p className="mt-1.5 text-lg font-bold text-indigo-600 sm:text-xl">
+                    {analytics.highlights?.weekend_share_pct ?? 0}%
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    Top day: {analytics.highlights?.top_weekday || "—"}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-white p-4 shadow-sm sm:p-5">
+                  <p className="text-xs font-medium text-gray-500">Top Merchant</p>
+                  <p className="mt-1.5 truncate text-lg font-bold text-gray-800 sm:text-xl">
+                    {analytics.top_merchants?.[0]?.name || "None"}
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {analytics.top_merchants?.[0]
+                      ? `${formatMoney(analytics.top_merchants[0].total_amount, currencyCode)} (${analytics.top_merchants[0].count}x)`
+                      : "No transactions"}
+                  </p>
+                </div>
+              </div>
+
+              <SpendingHeatmap
+                year={year}
+                month={month}
+                dailyHeatmap={analytics.daily_heatmap || []}
+                currencyCode={currencyCode}
+              />
+
+              {/* Day-of-Week Pattern Chart */}
+              <div className="rounded-xl bg-white p-4 shadow-sm sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
+                  <div>
+                    <h2 className="text-lg font-bold text-gray-800 sm:text-xl">
+                      Day-of-Week Spending Pattern
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Compare weekday vs. weekend spending habits
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
+                    Weekend: {analytics.highlights?.weekend_share_pct ?? 0}%
+                  </span>
+                </div>
+
+                <div className="h-64 sm:h-72">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={analytics.weekday_breakdown || []}
+                      margin={{ top: 10, right: 12, left: -10, bottom: 10 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="day" />
+                      <YAxis />
+                      <Tooltip
+                        formatter={(value, _name, item) => [
+                          `${formatMoney(value, currencyCode)} (${item?.payload?.count || 0} txs)`,
+                          "Spending",
+                        ]}
+                      />
+                      <Bar dataKey="amount" radius={[6, 6, 0, 0]}>
+                        {(analytics.weekday_breakdown || []).map((entry) => (
+                          <Cell
+                            key={entry.day}
+                            fill={entry.is_weekend ? "#8B5CF6" : "#3B82F6"}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Top Merchants Leaderboard */}
+              <DataTable
+                title="Top Merchants & Frequent Expenses"
+                data={analytics.top_merchants || []}
+                columns={merchantColumns}
+                searchPlaceholder="Search merchant, category, or wallet..."
+                searchFields={["name", "top_category", "top_wallet"]}
+                defaultSort={{ key: "total_amount", direction: "desc" }}
+                initialPageSize={5}
+                emptyMessage="No recurring merchants found for this period."
+                rowKey={(item) => item.name}
+              />
             </div>
           )}
 
