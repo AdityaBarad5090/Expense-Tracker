@@ -1,12 +1,9 @@
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 import hashlib
 import hmac
-import html
 import os
 import re
 import secrets
-import smtplib
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -23,6 +20,7 @@ from database import (
     password_resets_collection,
     users_collection,
 )
+from email_service import send_email
 
 load_dotenv()
 
@@ -107,6 +105,7 @@ def register_user(name: str, email: str, password: str) -> dict:
         "email": clean_email,
         "password_hash": hash_password(password),
         "currency": DEFAULT_CURRENCY,
+        "email_alerts": True,
         "created_at": datetime.now(timezone.utc),
     }
 
@@ -125,6 +124,7 @@ def register_user(name: str, email: str, password: str) -> dict:
             "name": clean_name,
             "email": clean_email,
             "currency": DEFAULT_CURRENCY,
+            "email_alerts": True,
         },
     }
 
@@ -139,7 +139,7 @@ def authenticate_user(email: str, password: str) -> dict:
 
     user = users_collection.find_one(
         {"email": clean_email},
-        {"name": 1, "email": 1, "password_hash": 1, "currency": 1},
+        {"name": 1, "email": 1, "password_hash": 1, "currency": 1, "email_alerts": 1},
     )
 
     if not user or not verify_password(password, user.get("password_hash", "")):
@@ -148,6 +148,7 @@ def authenticate_user(email: str, password: str) -> dict:
     user_id = str(user["_id"])
     token = create_access_token(user_id, user["email"], user["name"])
     currency = user.get("currency", DEFAULT_CURRENCY)
+    email_alerts = bool(user.get("email_alerts", True))
 
     return {
         "token": token,
@@ -156,6 +157,7 @@ def authenticate_user(email: str, password: str) -> dict:
             "name": user["name"],
             "email": user["email"],
             "currency": currency,
+            "email_alerts": email_alerts,
         },
     }
 
@@ -188,7 +190,7 @@ def get_current_user(
 
     user = users_collection.find_one(
         {"_id": object_id},
-        {"name": 1, "email": 1, "currency": 1},
+        {"name": 1, "email": 1, "currency": 1, "email_alerts": 1},
     )
     if not user:
         raise HTTPException(
@@ -201,6 +203,7 @@ def get_current_user(
         "name": user["name"],
         "email": user["email"],
         "currency": user.get("currency", DEFAULT_CURRENCY),
+        "email_alerts": bool(user.get("email_alerts", True)),
     }
 
 
@@ -215,7 +218,7 @@ def get_user_profile_summary(user_id: str) -> dict:
 
     user = users_collection.find_one(
         {"_id": object_id},
-        {"name": 1, "email": 1, "currency": 1, "created_at": 1},
+        {"name": 1, "email": 1, "currency": 1, "email_alerts": 1, "created_at": 1},
     )
     if not user:
         raise ValueError("User account not found.")
@@ -248,6 +251,7 @@ def get_user_profile_summary(user_id: str) -> dict:
             "name": user["name"],
             "email": user["email"],
             "currency": user.get("currency", DEFAULT_CURRENCY),
+            "email_alerts": bool(user.get("email_alerts", True)),
             "created_at": created_at_str,
         },
         "stats": {
@@ -263,8 +267,9 @@ def update_user_profile(
     user_id: str,
     name: str,
     currency: str | None = None,
+    email_alerts: bool | None = None,
 ) -> dict:
-    """Update a user's display name and preferred currency, returning a refreshed JWT token."""
+    """Update a user's display name, currency, and email alert preference."""
     ensure_indexes()
 
     clean_name = name.strip()
@@ -286,16 +291,27 @@ def update_user_profile(
 
     user = users_collection.find_one(
         {"_id": object_id},
-        {"email": 1, "currency": 1},
+        {"email": 1, "currency": 1, "email_alerts": 1},
     )
     if not user:
         raise ValueError("User account not found.")
 
     final_currency = clean_currency or user.get("currency", DEFAULT_CURRENCY)
+    final_email_alerts = (
+        bool(email_alerts)
+        if email_alerts is not None
+        else bool(user.get("email_alerts", True))
+    )
 
     users_collection.update_one(
         {"_id": object_id},
-        {"$set": {"name": clean_name, "currency": final_currency}},
+        {
+            "$set": {
+                "name": clean_name,
+                "currency": final_currency,
+                "email_alerts": final_email_alerts,
+            }
+        },
     )
 
     token = create_access_token(user_id, user["email"], clean_name)
@@ -307,6 +323,7 @@ def update_user_profile(
             "name": clean_name,
             "email": user["email"],
             "currency": final_currency,
+            "email_alerts": final_email_alerts,
         },
     }
 
@@ -358,75 +375,34 @@ def _hash_reset_otp(email: str, otp: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _get_smtp_config() -> tuple[str, int, str, str, str]:
-    smtp_host = os.getenv("SMTP_HOST", "").strip()
-    smtp_user = os.getenv("SMTP_USER", "").strip()
-    smtp_pass = os.getenv("SMTP_PASS", "").strip().replace(" ", "")
-    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
-    smtp_port_raw = os.getenv("SMTP_PORT", "587").strip()
-
-    if not (smtp_host and smtp_user and smtp_pass and smtp_from):
-        load_dotenv(override=True)
-        smtp_host = os.getenv("SMTP_HOST", "").strip()
-        smtp_user = os.getenv("SMTP_USER", "").strip()
-        smtp_pass = os.getenv("SMTP_PASS", "").strip().replace(" ", "")
-        smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
-        smtp_port_raw = os.getenv("SMTP_PORT", "587").strip()
-
-    if not (smtp_host and smtp_user and smtp_pass and smtp_from):
-        raise RuntimeError(
-            "Email service is not configured. Add SMTP_HOST, SMTP_USER, and SMTP_PASS to .env to send OTP emails."
-        )
-
-    try:
-        smtp_port = int(smtp_port_raw)
-    except ValueError:
-        smtp_port = 587
-
-    return smtp_host, smtp_port, smtp_user, smtp_pass, smtp_from
-
-
 def _send_reset_otp_email(to_email: str, user_name: str, otp: str) -> bool:
-    smtp_host, smtp_port, smtp_user, smtp_pass, smtp_from = _get_smtp_config()
+    import html as _html
 
-    msg = EmailMessage()
-    msg["Subject"] = f"ExpenseAI Password Reset OTP: {otp}"
-    msg["From"] = smtp_from
-    msg["To"] = to_email
-    msg.set_content(
+    subject = f"ExpenseAI Password Reset OTP: {otp}"
+    plain_text = (
         f"Hi {user_name},\n\n"
         f"Your ExpenseAI password reset OTP is:\n\n"
         f"    {otp}\n\n"
         f"This code expires in {RESET_OTP_EXPIRE_MINUTES} minutes and can only be used once.\n"
         f"If you did not request a password reset, you can safely ignore this email.\n"
     )
-    msg.add_alternative(
-        f"""
+    html_body = f"""
         <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px;">
           <h2 style="margin: 0 0 12px; color: #1f2937;">ExpenseAI Password Reset</h2>
-          <p style="color: #4b5563; font-size: 14px;">Hi {html.escape(user_name)},</p>
+          <p style="color: #4b5563; font-size: 14px;">Hi {_html.escape(user_name)},</p>
           <p style="color: #4b5563; font-size: 14px;">Use the 6-digit OTP below to reset your password. This code expires in <strong>{RESET_OTP_EXPIRE_MINUTES} minutes</strong>.</p>
           <div style="margin: 20px 0; padding: 14px; background: #eff6ff; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1d4ed8;">
             {otp}
           </div>
           <p style="color: #6b7280; font-size: 12px;">If you did not request this, you can safely ignore this email.</p>
         </div>
-        """,
-        subtype="html",
-    )
-
+        """
     try:
-        if smtp_port == 465:
-            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15) as server:
-                server.login(smtp_user, smtp_pass)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-                server.starttls()
-                server.login(smtp_user, smtp_pass)
-                server.send_message(msg)
-        return True
-    except Exception as exc:
+        return send_email(to_email, subject, plain_text, html_body)
+    except RuntimeError as exc:
+        msg = str(exc)
+        if "not configured" in msg:
+            raise
         raise RuntimeError(
             "Unable to deliver OTP email. Please verify SMTP_HOST, SMTP_USER, and Gmail App Password in .env."
         ) from exc

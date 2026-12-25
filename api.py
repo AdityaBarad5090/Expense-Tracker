@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import time
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -41,6 +41,9 @@ from mcp_service import (
     parse_expenses_csv,
     import_expenses_to_database,
     export_expenses_csv_from_database,
+    trigger_budget_alert_background,
+    trigger_bulk_budget_alerts_background,
+    send_monthly_spending_digest,
     warm_up_mcp,
     close_mcp,
     close_gemini,
@@ -115,6 +118,7 @@ class LoginRequest(BaseModel):
 class UpdateProfileRequest(BaseModel):
     name: str
     currency: str | None = None
+    email_alerts: bool | None = None
 
 
 class ChangePasswordRequest(BaseModel):
@@ -225,6 +229,7 @@ async def update_profile(
             current_user["id"],
             request.name,
             request.currency,
+            request.email_alerts,
         )
         return {
             "success": True,
@@ -357,17 +362,26 @@ async def suggest_category(
 @app.post("/expenses")
 async def create_expense(
     request: dict,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ):
 
     try:
+        expense_category = request.get("category")
+        expense_date = request.get("date", "")
         result = await add_expense_to_database(
             title=request.get("title"),
             amount=float(request.get("amount")),
-            category=request.get("category"),
-            date=request.get("date", ""),
+            category=expense_category,
+            date=expense_date,
             user_id=current_user["id"],
             payment_method=request.get("payment_method", "Cash"),
+        )
+        background_tasks.add_task(
+            trigger_budget_alert_background,
+            current_user["id"],
+            expense_category or "",
+            expense_date or "",
         )
 
         return {
@@ -433,6 +447,7 @@ class UpdateExpenseRequest(BaseModel):
 async def update_expense(
     expense_id: str,
     request: UpdateExpenseRequest,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ):
     try:
@@ -442,6 +457,13 @@ async def update_expense(
             category=request.category,
             user_id=current_user["id"],
             payment_method=request.payment_method,
+        )
+        background_tasks.add_task(
+            trigger_budget_alert_background,
+            current_user["id"],
+            request.category or "",
+            "",
+            expense_id,
         )
 
         return {
@@ -762,6 +784,7 @@ class ImportExpensesCsvRequest(BaseModel):
 @app.post("/expenses/import-csv")
 async def import_expenses_csv(
     request: ImportExpensesCsvRequest,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ):
     try:
@@ -792,6 +815,15 @@ async def import_expenses_csv(
         summary = await import_expenses_to_database(
             rows=rows_to_import,
             user_id=current_user["id"],
+        )
+        pairs = [
+            (str(r.get("category") or "Other"), str(r.get("date") or ""))
+            for r in rows_to_import
+        ]
+        background_tasks.add_task(
+            trigger_bulk_budget_alerts_background,
+            current_user["id"],
+            pairs,
         )
         combined_skipped = skipped_rows + summary.get("skipped", [])
         return {
@@ -837,6 +869,44 @@ async def export_expenses_csv(
     except ValueError as e:
         return JSONResponse(
             status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "message": str(e)},
+        )
+
+
+class EmailDigestRequest(BaseModel):
+    year: int
+    month: int
+
+
+@app.post("/reports/email-digest")
+async def email_monthly_digest(
+    request: EmailDigestRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        result = await send_monthly_spending_digest(
+            user_id=current_user["id"],
+            year=request.year,
+            month=request.month,
+        )
+        return {
+            "success": True,
+            "message": f"Monthly spending digest sent to {result['recipient']}!",
+            "digest": result,
+        }
+    except ValueError as e:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": str(e)},
+        )
+    except RuntimeError as e:
+        return JSONResponse(
+            status_code=503,
             content={"success": False, "message": str(e)},
         )
     except Exception as e:

@@ -20,7 +20,21 @@ from google.genai import types
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from database import ensure_indexes, expenses_collection, splits_collection
+from pymongo.errors import DuplicateKeyError
+
+from database import (
+    budget_alerts_collection,
+    budgets_collection,
+    ensure_indexes,
+    expenses_collection,
+    splits_collection,
+    users_collection,
+)
+from email_service import (
+    build_budget_alert_email,
+    build_monthly_digest_email,
+    send_email,
+)
 import server as mcp_tools_module
 
 load_dotenv()
@@ -544,6 +558,13 @@ async def set_budget_in_database(
         raise Exception(result_text)
 
     _invalidate_for_tool("set_monthly_budget", user_id=user_id)
+    await asyncio.to_thread(
+        _sync_clear_stale_budget_alerts,
+        user_id,
+        category,
+        year,
+        month,
+    )
     return result_text
 
 
@@ -570,6 +591,13 @@ async def update_budget_in_database(
         raise Exception(result_text)
 
     _invalidate_for_tool("update_monthly_budget", user_id=user_id)
+    await asyncio.to_thread(
+        _sync_clear_stale_budget_alerts,
+        user_id,
+        category,
+        year,
+        month,
+    )
     return result_text
 
 
@@ -1474,3 +1502,334 @@ async def get_behavioral_analytics_from_database(
     )
     _cache.set(cache_key, data)
     return data
+
+
+def _sync_clear_stale_budget_alerts(
+    user_id: str,
+    category: str,
+    year: int,
+    month: int,
+) -> None:
+    """Remove alert records for thresholds no longer exceeded after a budget change."""
+    if not (user_id and category):
+        return
+    ensure_indexes()
+    period = f"{year}-{month:02d}"
+    clean_cat = category.strip()
+    budget_doc = budgets_collection.find_one({
+        "user_id": user_id,
+        "period": period,
+        "category": {"$regex": f"^{re.escape(clean_cat)}$", "$options": "i"},
+    })
+    if not budget_doc or float(budget_doc.get("amount") or 0) <= 0:
+        return
+
+    budget_amt = float(budget_doc["amount"])
+    agg = list(expenses_collection.aggregate([
+        {
+            "$match": {
+                "user_id": user_id,
+                "date": {"$regex": f"^{re.escape(period)}-"},
+                "category": {"$regex": f"^{re.escape(clean_cat)}$", "$options": "i"},
+            }
+        },
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+    ]))
+    spent = float(agg[0]["total"]) if agg else 0.0
+    pct = (spent / budget_amt) * 100.0 if budget_amt > 0 else 0.0
+
+    thresholds_to_clear = []
+    if pct < 100.0:
+        thresholds_to_clear.append(100)
+    if pct < 80.0:
+        thresholds_to_clear.append(80)
+
+    if thresholds_to_clear:
+        budget_alerts_collection.delete_many({
+            "user_id": user_id,
+            "period": period,
+            "category_key": clean_cat.lower(),
+            "threshold": {"$in": thresholds_to_clear},
+        })
+
+
+def _sync_check_and_send_budget_alert(
+    user_id: str,
+    category: str = "",
+    date_str: str = "",
+    expense_id: str = "",
+) -> dict | None:
+    if not user_id:
+        return None
+    ensure_indexes()
+
+    clean_cat = (category or "").strip()
+    clean_date = (date_str or "").strip()
+
+    if (not clean_cat or not clean_date) and expense_id:
+        try:
+            oid = ObjectId(expense_id)
+            exp_doc = expenses_collection.find_one(
+                {"_id": oid, "user_id": user_id},
+                {"category": 1, "date": 1},
+            )
+            if exp_doc:
+                clean_cat = clean_cat or str(exp_doc.get("category") or "").strip()
+                clean_date = clean_date or str(exp_doc.get("date") or "").strip()
+        except (InvalidId, TypeError):
+            pass
+
+    if not clean_cat:
+        return None
+
+    effective_date = clean_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    period = effective_date[:7]
+    if not re.fullmatch(r"\d{4}-\d{2}", period):
+        return None
+
+    try:
+        user_oid = ObjectId(user_id)
+    except (InvalidId, TypeError):
+        return None
+
+    user = users_collection.find_one(
+        {"_id": user_oid},
+        {"email": 1, "name": 1, "currency": 1, "email_alerts": 1},
+    )
+    if not user or not user.get("email") or not bool(user.get("email_alerts", True)):
+        return None
+
+    budget_doc = budgets_collection.find_one({
+        "user_id": user_id,
+        "period": period,
+        "category": {"$regex": f"^{re.escape(clean_cat)}$", "$options": "i"},
+    })
+    if not budget_doc:
+        return None
+
+    budget_amt = float(budget_doc.get("amount") or 0)
+    if budget_amt <= 0:
+        return None
+
+    display_cat = str(budget_doc.get("category") or clean_cat)
+    agg = list(expenses_collection.aggregate([
+        {
+            "$match": {
+                "user_id": user_id,
+                "date": {"$regex": f"^{re.escape(period)}-"},
+                "category": {"$regex": f"^{re.escape(clean_cat)}$", "$options": "i"},
+            }
+        },
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+    ]))
+    spent = float(agg[0]["total"]) if agg else 0.0
+    pct = (spent / budget_amt) * 100.0
+
+    if pct >= 100.0:
+        highest_threshold = 100
+        thresholds_to_record = [80, 100]
+    elif pct >= 80.0:
+        highest_threshold = 80
+        thresholds_to_record = [80]
+    else:
+        return None
+
+    category_key = clean_cat.lower()
+    already_sent = budget_alerts_collection.find_one({
+        "user_id": user_id,
+        "period": period,
+        "category_key": category_key,
+        "threshold": highest_threshold,
+    })
+    if already_sent:
+        return None
+
+    currency = str(user.get("currency") or "INR")
+    subject, plain_text, html_body = build_budget_alert_email(
+        user_name=user.get("name", "there"),
+        category=display_cat,
+        period=period,
+        spent=spent,
+        budget=budget_amt,
+        pct=pct,
+        threshold=highest_threshold,
+        currency=currency,
+    )
+    send_email(user["email"], subject, plain_text, html_body)
+
+    now = datetime.now(timezone.utc)
+    for thresh in thresholds_to_record:
+        try:
+            budget_alerts_collection.update_one(
+                {
+                    "user_id": user_id,
+                    "period": period,
+                    "category_key": category_key,
+                    "threshold": thresh,
+                },
+                {
+                    "$setOnInsert": {
+                        "user_id": user_id,
+                        "period": period,
+                        "category_key": category_key,
+                        "category": display_cat,
+                        "threshold": thresh,
+                        "spent": round(spent, 2),
+                        "budget": round(budget_amt, 2),
+                        "pct": round(pct, 1),
+                        "sent_at": now,
+                    }
+                },
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            pass
+
+    return {
+        "category": display_cat,
+        "period": period,
+        "threshold": highest_threshold,
+        "pct": round(pct, 1),
+    }
+
+
+def trigger_budget_alert_background(
+    user_id: str,
+    category: str = "",
+    date_str: str = "",
+    expense_id: str = "",
+) -> None:
+    """Best-effort sync wrapper for FastAPI BackgroundTasks (never raises)."""
+    try:
+        _sync_check_and_send_budget_alert(
+            user_id=user_id,
+            category=category,
+            date_str=date_str,
+            expense_id=expense_id,
+        )
+    except Exception as exc:
+        print(f"[Budget Alert] Skipped/failed for {user_id}: {exc}")
+
+
+def trigger_bulk_budget_alerts_background(
+    user_id: str,
+    pairs: list[tuple[str, str]],
+) -> None:
+    """Check unique (category, period) pairs after CSV import without raising."""
+    seen: set[tuple[str, str]] = set()
+    for category, date_str in pairs:
+        clean_cat = (category or "").strip()
+        period = (date_str or "")[:7]
+        if not clean_cat or not period:
+            continue
+        key = (clean_cat.lower(), period)
+        if key in seen:
+            continue
+        seen.add(key)
+        trigger_budget_alert_background(
+            user_id=user_id,
+            category=clean_cat,
+            date_str=f"{period}-01",
+        )
+
+
+def _sync_send_monthly_digest(user_id: str, year: int, month: int) -> dict:
+    if year < 2000 or year > 2100 or month < 1 or month > 12:
+        raise ValueError("Invalid year or month for digest.")
+
+    ensure_indexes()
+    try:
+        user_oid = ObjectId(user_id)
+    except (InvalidId, TypeError) as exc:
+        raise ValueError("Invalid user ID.") from exc
+
+    user = users_collection.find_one(
+        {"_id": user_oid},
+        {"email": 1, "name": 1, "currency": 1},
+    )
+    if not user or not user.get("email"):
+        raise ValueError("User email address not found.")
+
+    period = f"{year}-{month:02d}"
+    month_label = datetime(year, month, 1).strftime("%B %Y")
+
+    month_expenses = list(
+        expenses_collection.find(
+            {
+                "user_id": user_id,
+                "date": {"$regex": f"^{re.escape(period)}-"},
+            },
+            {"title": 1, "amount": 1, "category": 1, "payment_method": 1},
+        )
+    )
+    month_budgets = list(
+        budgets_collection.find(
+            {"user_id": user_id, "period": period},
+            {"amount": 1},
+        )
+    )
+
+    total_spend = sum(float(e.get("amount") or 0) for e in month_expenses)
+    monthly_budget = sum(float(b.get("amount") or 0) for b in month_budgets)
+
+    cat_map: dict[str, dict[str, Any]] = {}
+    wallet_map: dict[str, dict[str, Any]] = {}
+    merchant_map: dict[str, dict[str, Any]] = {}
+
+    for doc in month_expenses:
+        amt = float(doc.get("amount") or 0)
+        cat = str(doc.get("category") or "Other").strip() or "Other"
+        wallet = str(doc.get("payment_method") or "Cash").strip() or "Cash"
+        title = str(doc.get("title") or "").strip()
+
+        c_entry = cat_map.setdefault(cat.lower(), {"name": cat, "amount": 0.0, "count": 0})
+        c_entry["amount"] += amt
+        c_entry["count"] += 1
+
+        w_entry = wallet_map.setdefault(wallet.lower(), {"name": wallet, "amount": 0.0, "count": 0})
+        w_entry["amount"] += amt
+        w_entry["count"] += 1
+
+        if title:
+            m_entry = merchant_map.setdefault(
+                title.lower(), {"name": title, "total_amount": 0.0, "count": 0}
+            )
+            m_entry["total_amount"] += amt
+            m_entry["count"] += 1
+
+    categories = sorted(cat_map.values(), key=lambda x: -x["amount"])
+    wallets = sorted(wallet_map.values(), key=lambda x: -x["amount"])
+    merchants = sorted(merchant_map.values(), key=lambda x: (-x["total_amount"], -x["count"]))
+
+    currency = str(user.get("currency") or "INR")
+    subject, plain_text, html_body = build_monthly_digest_email(
+        user_name=user.get("name", "there"),
+        month_label=month_label,
+        total_spend=total_spend,
+        monthly_budget=monthly_budget,
+        tx_count=len(month_expenses),
+        categories=categories,
+        wallets=wallets,
+        merchants=merchants,
+        currency=currency,
+    )
+
+    send_email(user["email"], subject, plain_text, html_body)
+
+    return {
+        "recipient": user["email"],
+        "period": period,
+        "month_label": month_label,
+        "total_spend": round(total_spend, 2),
+        "tx_count": len(month_expenses),
+    }
+
+
+async def send_monthly_spending_digest(
+    user_id: str,
+    year: int,
+    month: int,
+) -> dict:
+    if not user_id:
+        raise ValueError("Authenticated user is required")
+    return await asyncio.to_thread(_sync_send_monthly_digest, user_id, year, month)

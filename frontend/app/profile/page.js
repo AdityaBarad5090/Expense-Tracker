@@ -36,6 +36,9 @@ export default function ProfilePage() {
   const [currency, setCurrency] = useState(
     storedUser?.currency || activeCurrency
   );
+  const [emailAlerts, setEmailAlerts] = useState(
+    storedUser?.email_alerts !== false
+  );
   const [createdAt, setCreatedAt] = useState("");
   const [stats, setStats] = useState({
     total_expenses_count: 0,
@@ -74,6 +77,7 @@ export default function ProfilePage() {
             setCurrency(data.user.currency);
             setCurrencyCode(data.user.currency);
           }
+          setEmailAlerts(data.user?.email_alerts !== false);
           setCreatedAt(data.user?.created_at || "");
           setStats(
             data.stats || {
@@ -109,7 +113,7 @@ export default function ProfilePage() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ name, currency }),
+        body: JSON.stringify({ name, currency, email_alerts: emailAlerts }),
       });
       if (response.status === 401) return;
 
@@ -124,6 +128,7 @@ export default function ProfilePage() {
         setCurrency(data.user.currency);
         setCurrencyCode(data.user.currency);
       }
+      setEmailAlerts(data.user?.email_alerts !== false);
       const msg = data.message || "Profile updated successfully.";
       setProfileMessage(msg);
       toast.success(msg);
@@ -290,6 +295,23 @@ export default function ProfilePage() {
                 ))}
               </select>
             </div>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={emailAlerts}
+                onChange={(e) => setEmailAlerts(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600"
+              />
+              <span>
+                <span className="block font-medium text-gray-800">
+                  Automated Email Budget Alerts
+                </span>
+                <span className="block text-xs text-gray-500">
+                  Email me when any category reaches 80% warning or 100% exceeded of its monthly budget
+                </span>
+              </span>
+            </label>
 
             {profileMessage && (
               <p className="rounded-lg bg-green-100 p-3 text-sm text-green-700">

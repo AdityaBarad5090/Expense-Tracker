@@ -26,6 +26,7 @@ budgets_collection = db["budgets"]
 users_collection = db["users"]
 splits_collection = db["splits"]
 password_resets_collection = db["password_resets"]
+budget_alerts_collection = db["budget_alerts"]
 
 _index_lock = threading.Lock()
 _indexes_ensured = False
@@ -53,6 +54,10 @@ def ensure_indexes():
         expenses_collection.create_index([("amount", -1)])
         budgets_collection.create_index([("user_id", 1), ("period", -1), ("category", 1)])
         budgets_collection.create_index([("period", -1), ("category", 1)])
+        budget_alerts_collection.create_index(
+            [("user_id", 1), ("period", 1), ("category_key", 1), ("threshold", 1)],
+            unique=True,
+        )
         _indexes_ensured = True
 
 
